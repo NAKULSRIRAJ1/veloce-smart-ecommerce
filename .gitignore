@@ -1,0 +1,21 @@
+# Environment & secrets
+.env
+backend/.env
+frontend/.env
+
+# Python / Django
+__pycache__/
+*.py[cod]
+*.sqlite3
+backend/.venv/
+.venv/
+
+# Node / Vite
+node_modules/
+frontend/dist/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

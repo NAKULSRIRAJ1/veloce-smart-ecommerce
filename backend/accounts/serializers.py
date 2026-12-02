@@ -9,10 +9,12 @@ class UserProfileSerializer(serializers.ModelSerializer):
     cust_id = serializers.SerializerMethodField()
     phone = serializers.SerializerMethodField()
     city = serializers.SerializerMethodField()
+    preferred_language = serializers.SerializerMethodField()
+    voice_speed = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ['id', 'email', 'name', 'role', 'cust_id', 'phone', 'city', 'date_joined']
+        fields = ['id', 'email', 'name', 'role', 'cust_id', 'phone', 'city', 'preferred_language', 'voice_speed', 'date_joined']
         read_only_fields = ['id', 'email', 'role', 'cust_id', 'date_joined']
 
     def get_cust_id(self, obj):
@@ -26,6 +28,14 @@ class UserProfileSerializer(serializers.ModelSerializer):
     def get_city(self, obj):
         profile = getattr(obj, 'customer_profile', None)
         return profile.city if profile else ''
+
+    def get_preferred_language(self, obj):
+        profile = getattr(obj, 'customer_profile', None)
+        return profile.preferred_language if profile else 'en'
+
+    def get_voice_speed(self, obj):
+        profile = getattr(obj, 'customer_profile', None)
+        return profile.voice_speed if profile else 1.0
 
 
 class RegisterSerializer(serializers.Serializer):

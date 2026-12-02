@@ -165,6 +165,11 @@ export const aiAPI = {
     }),
   checkCompatibility: (purchasedId, targetId) =>
     api.get('/ai/compatibility/', { params: { purchased_id: purchasedId, target_id: targetId } }),
+  getVoicePreferences: () => api.get('/ai/voice/preferences/'),
+  updateVoicePreferences: (payload) => api.patch('/ai/voice/preferences/', payload),
+  voiceExplainProduct: (payload) => api.post('/ai/voice/explain-product/', payload),
+  voiceCommand: (payload) => api.post('/ai/voice/assistant/', payload),
+  voiceTranslate: (payload) => api.post('/ai/voice/translate/', payload),
   getDemandForecasting: (refresh = false) =>
     api.get('/ai/forecasting/', { params: { refresh } }),
   getReviews: (params) => api.get('/ai/reviews/', { params }),

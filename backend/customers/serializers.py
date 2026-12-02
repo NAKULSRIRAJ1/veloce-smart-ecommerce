@@ -16,6 +16,8 @@ class CustomerSerializer(serializers.ModelSerializer):
             'email',
             'phone',
             'city',
+            'preferred_language',
+            'voice_speed',
             'created_at',
             'total_orders',
             'total_spent',

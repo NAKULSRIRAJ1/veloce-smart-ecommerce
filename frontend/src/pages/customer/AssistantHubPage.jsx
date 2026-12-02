@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Bot, Send, ShoppingCart, Sparkles, X } from 'lucide-react';
+import { Bot, Send, ShoppingCart, Sparkles, Volume2, X } from 'lucide-react';
 import AssistantPage from './AssistantPage';
 import AIInsightsPanel from '../../components/assistant/AIInsightsPanel';
+import { VoiceAssistantPanel } from '../../components/voice/VoiceAssistant';
 import { aiAPI, extractErrorMessage } from '../../services/api';
 import { useCart } from '../../context/CartContext';
 import { useToast } from '../../context/ToastContext';
@@ -26,7 +27,8 @@ function findStoredAssistantSessionKey() {
 
 export default function AssistantHubPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = searchParams.get('tab') === 'insights' ? 'insights' : 'chat';
+  const rawTab = searchParams.get('tab');
+  const initialTab = rawTab === 'insights' || rawTab === 'voice' ? rawTab : 'chat';
 
   const [activeTab, setActiveTab] = useState(initialTab);
   const [chatMountKey, setChatMountKey] = useState(0);
@@ -36,18 +38,18 @@ export default function AssistantHubPage() {
   const [advisorQuery, setAdvisorQuery] = useState('');
 
   const { addItem } = useCart();
-  const { addToast } = useToast();
+  const { showToast } = useToast();
 
   useEffect(() => {
     const paramTab = searchParams.get('tab');
-    if (paramTab === 'insights' || paramTab === 'chat') {
+    if (paramTab === 'insights' || paramTab === 'chat' || paramTab === 'voice') {
       setActiveTab(paramTab);
     }
   }, [searchParams]);
 
   const switchTab = (tab) => {
     setActiveTab(tab);
-    setSearchParams(tab === 'insights' ? { tab: 'insights' } : {}, { replace: true });
+    setSearchParams(tab === 'chat' ? {} : { tab }, { replace: true });
   };
 
   const handleAskAboutProduct = async (questionText) => {
@@ -64,12 +66,12 @@ export default function AssistantHubPage() {
         // Persist cleanly into the live Assistant chat session and switch straight to the chat view
         setChatMountKey((k) => k + 1);
         switchTab('chat');
-        addToast('AI Assistant answered your question in Chat.', 'success');
+        showToast('AI Assistant answered your question in Chat.', 'success');
       } else {
         setAdvisorAnswer({ query: cleanQ, ...data });
       }
     } catch (err) {
-      addToast(extractErrorMessage(err, 'Could not get an answer from the AI Assistant.'), 'error');
+      showToast(extractErrorMessage(err, 'Could not get an answer from the AI Assistant.'), 'error');
     } finally {
       setAskingChat(false);
     }
@@ -99,11 +101,26 @@ export default function AssistantHubPage() {
           >
             <Sparkles size={16} /> AI Insights &amp; Recommendations
           </button>
+          <button
+            type="button"
+            className={`assistant-mode-btn ${activeTab === 'voice' ? 'active' : ''}`}
+            onClick={() => switchTab('voice')}
+          >
+            <Volume2 size={16} /> Veloce Voice (తెలుగు / हिन्दी / EN)
+          </button>
         </div>
       </div>
 
       {activeTab === 'chat' ? (
         <AssistantPage key={chatMountKey} />
+      ) : activeTab === 'voice' ? (
+        <div className="container page-enter" style={{ paddingTop: 18, paddingBottom: 42, maxWidth: 780 }}>
+          <h1 style={{ fontSize: 26, fontWeight: 800, marginBottom: 6 }}>Veloce Voice – AI Shopping Guide</h1>
+          <p style={{ color: 'var(--color-muted)', fontSize: 14, marginBottom: 18 }}>
+            Speak or tap to listen to products, prices, cart items, orders, and personalized AI recommendations in Telugu, Hindi, or English.
+          </p>
+          <VoiceAssistantPanel embedded />
+        </div>
       ) : (
         <div className="container page-enter" style={{ paddingTop: 14 }}>
           {(askingChat || advisorAnswer) && (
@@ -156,7 +173,7 @@ export default function AssistantHubPage() {
                               className="btn btn-primary btn-sm"
                               onClick={() => {
                                 const res = addItem(prod, 1);
-                                addToast(res.message, res.ok ? 'success' : 'error');
+                                showToast(res.message, res.ok ? 'success' : 'error');
                               }}
                             >
                               <ShoppingCart size={12} />

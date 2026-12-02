@@ -7,6 +7,7 @@ import { useCart } from '../../context/CartContext';
 import { useToast } from '../../context/ToastContext';
 import ProductCard from '../../components/ProductCard';
 import { ErrorState, ProductGridSkeleton } from '../../components/StateViews';
+import TextToSpeechButton from '../../components/voice/TextToSpeechButton';
 import { FALLBACK_PRODUCT_IMAGE, formatCurrency, formatDate } from '../../utils/format';
 
 export default function ProductDetailPage() {
@@ -154,6 +155,10 @@ export default function ProductDetailPage() {
           <p style={{ color: 'var(--color-text-secondary)', fontSize: 15, lineHeight: 1.7 }}>
             {product.description}
           </p>
+
+          <div style={{ marginTop: 4 }}>
+            <TextToSpeechButton prodId={product.prod_id} label="Explain This Product" variant="outline" size="md" />
+          </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 8, flexWrap: 'wrap' }}>
             <div

@@ -6,6 +6,7 @@ import { useCart } from '../../context/CartContext';
 import { useToast } from '../../context/ToastContext';
 import { extractErrorMessage, ordersAPI, paymentsAPI } from '../../services/api';
 import { EmptyState } from '../../components/StateViews';
+import TextToSpeechButton from '../../components/voice/TextToSpeechButton';
 import { formatCurrency } from '../../utils/format';
 
 export default function CheckoutPage() {
@@ -121,7 +122,10 @@ export default function CheckoutPage() {
 
   return (
     <div className="container page-enter" style={{ paddingTop: 36 }}>
-      <h1 style={{ fontSize: 30, fontWeight: 800, marginBottom: 24 }}>Secure Checkout</h1>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 24 }}>
+        <h1 style={{ fontSize: 30, fontWeight: 800 }}>Secure Checkout</h1>
+        <TextToSpeechButton pageMode="checkout" label="Checkout Voice Guide" />
+      </div>
 
       <form onSubmit={handlePlaceOrder} className="split-aside-layout">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>

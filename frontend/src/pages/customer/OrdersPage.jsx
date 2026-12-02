@@ -5,6 +5,7 @@ import { extractErrorMessage, ordersAPI, paymentsAPI } from '../../services/api'
 import { useToast } from '../../context/ToastContext';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { EmptyState, ErrorState, TableSkeleton } from '../../components/StateViews';
+import TextToSpeechButton from '../../components/voice/TextToSpeechButton';
 import { formatCurrency, formatDateTime } from '../../utils/format';
 
 const STATUS_BADGE = {
@@ -71,14 +72,17 @@ export default function OrdersPage() {
 
   return (
     <div className="container page-enter" style={{ paddingTop: 36 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 style={{ fontSize: 30, fontWeight: 800 }}>My Orders</h1>
           <p style={{ color: 'var(--color-muted)', fontSize: 14.5 }}>
             Track order fulfillment, payment status, and eligible cancellations
           </p>
         </div>
-        <Link to="/products" className="btn btn-outline btn-sm">Continue Shopping</Link>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <TextToSpeechButton pageMode="orders" label="Listen to Order Status" />
+          <Link to="/products" className="btn btn-outline btn-sm">Continue Shopping</Link>
+        </div>
       </div>
 
       {error ? (

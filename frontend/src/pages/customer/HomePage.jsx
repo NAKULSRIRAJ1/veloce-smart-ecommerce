@@ -18,6 +18,7 @@ import { catalogAPI, recommendationsAPI } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import ProductCard from '../../components/ProductCard';
 import { ErrorState, ProductGridSkeleton } from '../../components/StateViews';
+import TextToSpeechButton from '../../components/voice/TextToSpeechButton';
 import { FALLBACK_PRODUCT_IMAGE, formatCurrency } from '../../utils/format';
 import './HomePage.css';
 
@@ -96,6 +97,7 @@ export default function HomePage() {
                 <Sparkles size={16} />
                 Ask AI Assistant
               </Link>
+              <TextToSpeechButton pageMode="home" label="Listen & Understand" size="lg" />
               {!isAuthenticated ? (
                 <Link to="/login" className="btn btn-ghost btn-lg">
                   Sign In

@@ -369,3 +369,173 @@ class AIEngineModuleTests(APITestCase):
         self.assertEqual(len(cold_res.data['purchased_product_insights']), 0)
         self.assertIn('Cold-Start', cold_res.data['cold_start_strategy'])
         self.assertEqual(cold_res.data['smart_restock_reminders']['status'], 'INSUFFICIENT_HISTORY')
+
+    def test_veloce_voice_multilingual_te_hi_en_and_safety_gates(self):
+        import re
+        from unittest.mock import patch
+
+        laptop = Product.objects.create(
+            name='AeroBook 14 Creator Ultrabook',
+            sku='VCE-LPT-1',
+            brand='AeroBook',
+            description='Lightweight laptop with 16-core processor, 32GB memory, 1TB SSD, OLED screen',
+            price=Decimal('1299.00'),
+            stock=6,
+            category=self.cat_desk,
+            rating=Decimal('4.90'),
+            warranty_info='2-year hardware warranty',
+            compatibility_tags=['laptop', 'usb-c', 'laptop-accessory'],
+            discount_percent=Decimal('5.00'),
+            specifications={
+                'Processor': '16-core creator SoC',
+                'Memory': '32GB unified RAM',
+                'Storage': '1TB NVMe SSD',
+                'Display': '14.2-inch OLED',
+                'Best For': 'students and office work',
+            },
+        )
+        oos_item = Product.objects.create(
+            name='Sold Out Travel Dock',
+            sku='VCE-OOS-1',
+            description='Out of stock dock',
+            price=Decimal('49.00'),
+            stock=0,
+            category=self.cat_desk,
+        )
+
+        # Force deterministic grounded multilingual templates cleanly without external Gemini calls
+        with patch('ai_engine.voice_service._call_gemini_grounded', return_value=None):
+            # 1. Preferences persistence for authenticated customer
+            self.client.force_authenticate(user=self.cust_user)
+            pref_patch = self.client.patch(
+                '/api/ai/voice/preferences/',
+                {'preferred_language': 'te', 'voice_speed': 0.9},
+                format='json',
+            )
+            self.assertEqual(pref_patch.status_code, status.HTTP_200_OK)
+            self.assertEqual(pref_patch.data['preferred_language'], 'te')
+            self.customer.refresh_from_db()
+            self.assertEqual(self.customer.preferred_language, 'te')
+            self.assertAlmostEqual(self.customer.voice_speed, 0.9, places=2)
+
+            # 2. Product explanations across Telugu, Hindi, and English
+            for lang, script_regex in [('te', r'[\u0C00-\u0C7F]'), ('hi', r'[\u0900-\u097F]'), ('en', r'1299\.00')]:
+                exp_res = self.client.post(
+                    '/api/ai/voice/explain-product/',
+                    {'prod_id': laptop.prod_id, 'language': lang},
+                    format='json',
+                )
+                self.assertEqual(exp_res.status_code, status.HTTP_200_OK)
+                self.assertEqual(exp_res.data['language'], lang)
+                self.assertRegex(exp_res.data['spoken_text'], script_regex)
+
+            # 3. Cart summary across Telugu, Hindi, and English
+            sample_cart = [{'prod_id': laptop.prod_id, 'name': laptop.name, 'price': 1299.0, 'quantity': 1}]
+            for lang, regex in [('te', r'[\u0C00-\u0C7F]'), ('hi', r'[\u0900-\u097F]'), ('en', r'1299\.00')]:
+                cart_res = self.client.post(
+                    '/api/ai/voice/assistant/',
+                    {'mode': 'cart', 'language': lang, 'cart_items': sample_cart},
+                    format='json',
+                )
+                self.assertEqual(cart_res.status_code, status.HTTP_200_OK)
+                self.assertRegex(cart_res.data['spoken_text'], regex)
+
+            # 4. Multilingual voice search & price commands
+            te_phone_cmd = self.client.post(
+                '/api/ai/voice/assistant/',
+                {'query': 'నాకు మొబైల్ ఫోన్లు చూపించు', 'language': 'te'},
+                format='json',
+            )
+            self.assertEqual(te_phone_cmd.status_code, status.HTTP_200_OK)
+            self.assertEqual(te_phone_cmd.data['intent'], 'CATALOG_GAP_HONEST')
+            self.assertTrue(bool(re.search(r'[\u0C00-\u0C7F]', te_phone_cmd.data['spoken_text'])))
+
+            hi_hp_cmd = self.client.post(
+                '/api/ai/voice/assistant/',
+                {'query': 'मुझे अच्छे हेडफोन दिखाओ', 'language': 'hi'},
+                format='json',
+            )
+            self.assertEqual(hi_hp_cmd.status_code, status.HTTP_200_OK)
+            self.assertGreaterEqual(len(hi_hp_cmd.data['products']), 1)
+
+            price_cmd = self.client.post(
+                '/api/ai/voice/assistant/',
+                {'query': 'What is the price of this product?', 'language': 'en', 'current_product_id': laptop.prod_id},
+                format='json',
+            )
+            self.assertEqual(price_cmd.status_code, status.HTTP_200_OK)
+            self.assertEqual(price_cmd.data['intent'], 'EXPLAIN_PRODUCT')
+            self.assertIn('1299.00', price_cmd.data['spoken_text'])
+
+            # 5. Add to cart + OOS check
+            add_ok = self.client.post(
+                '/api/ai/voice/assistant/',
+                {'query': 'Add this product to my cart', 'language': 'en', 'current_product_id': laptop.prod_id},
+                format='json',
+            )
+            self.assertEqual(add_ok.status_code, status.HTTP_200_OK)
+            self.assertEqual(add_ok.data['intent'], 'ADD_TO_CART')
+            self.assertEqual(add_ok.data['client_action']['type'], 'ADD_TO_CART')
+
+            add_oos = self.client.post(
+                '/api/ai/voice/assistant/',
+                {'query': 'Add this product to my cart', 'language': 'te', 'current_product_id': oos_item.prod_id},
+                format='json',
+            )
+            self.assertEqual(add_oos.data['intent'], 'ADD_TO_CART_OOS')
+            self.assertIsNone(add_oos.data['client_action'])
+
+            # 6. Sensitive confirmation gate NEVER places/cancels orders automatically
+            before_count = Order.objects.count()
+            place_cmd = self.client.post(
+                '/api/ai/voice/assistant/',
+                {'query': 'Place order and pay now', 'language': 'en'},
+                format='json',
+            )
+            self.assertEqual(place_cmd.status_code, status.HTTP_200_OK)
+            self.assertTrue(place_cmd.data['requires_confirmation'])
+            self.assertEqual(place_cmd.data['intent'], 'SENSITIVE_CONFIRMATION')
+            self.assertEqual(Order.objects.count(), before_count)
+
+            cancel_te_cmd = self.client.post(
+                '/api/ai/voice/assistant/',
+                {'query': 'ఆర్డర్ రద్దు చెయ్యి', 'language': 'te'},
+                format='json',
+            )
+            self.assertTrue(cancel_te_cmd.data['requires_confirmation'])
+
+            # 7. Order tracking requires login when unauthenticated, works when authenticated
+            track_ok = self.client.post(
+                '/api/ai/voice/assistant/',
+                {'query': 'Track my order', 'language': 'hi'},
+                format='json',
+            )
+            self.assertEqual(track_ok.data['intent'], 'TRACK_ORDER')
+            self.assertRegex(track_ok.data['spoken_text'], r'[\u0900-\u097F]')
+
+            # AI Insights voice summary
+            ins_voice = self.client.post(
+                '/api/ai/voice/assistant/',
+                {'mode': 'insights', 'language': 'te'},
+                format='json',
+            )
+            self.assertEqual(ins_voice.status_code, status.HTTP_200_OK)
+            self.assertRegex(ins_voice.data['spoken_text'], r'[\u0C00-\u0C7F]')
+
+            # Unauthenticated user cannot see order history via voice
+            self.client.force_authenticate(user=None)
+            anon_track = self.client.post(
+                '/api/ai/voice/assistant/',
+                {'query': 'Track my order', 'language': 'en'},
+                format='json',
+            )
+            self.assertEqual(anon_track.data['intent'], 'TRACK_ORDER')
+            self.assertIn('sign in', anon_track.data['spoken_text'].lower())
+
+            # Unrecognized query handled gracefully
+            garbage = self.client.post(
+                '/api/ai/voice/assistant/',
+                {'query': 'blorp zzz xyz123', 'language': 'en'},
+                format='json',
+            )
+            self.assertEqual(garbage.status_code, status.HTTP_200_OK)

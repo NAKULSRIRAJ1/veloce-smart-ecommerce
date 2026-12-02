@@ -4,6 +4,7 @@ import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { EmptyState } from '../../components/StateViews';
+import TextToSpeechButton from '../../components/voice/TextToSpeechButton';
 import { FALLBACK_PRODUCT_IMAGE, formatCurrency } from '../../utils/format';
 
 export default function CartPage() {
@@ -37,10 +38,15 @@ export default function CartPage() {
 
   return (
     <div className="container page-enter" style={{ paddingTop: 36 }}>
-      <h1 style={{ fontSize: 30, fontWeight: 800, marginBottom: 6 }}>Shopping Cart</h1>
-      <p style={{ color: 'var(--color-muted)', marginBottom: 24 }}>
-        {itemCount} {itemCount === 1 ? 'item' : 'items'} reserved for checkout
-      </p>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 24 }}>
+        <div>
+          <h1 style={{ fontSize: 30, fontWeight: 800, marginBottom: 6 }}>Shopping Cart</h1>
+          <p style={{ color: 'var(--color-muted)' }}>
+            {itemCount} {itemCount === 1 ? 'item' : 'items'} reserved for checkout
+          </p>
+        </div>
+        <TextToSpeechButton pageMode="cart" label="Read My Cart" />
+      </div>
 
       <div className="split-aside-layout">
         <div className="card">

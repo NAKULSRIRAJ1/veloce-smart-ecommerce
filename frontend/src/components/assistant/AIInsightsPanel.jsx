@@ -25,11 +25,12 @@ import { aiAPI, extractErrorMessage } from '../../services/api';
 import { useCart } from '../../context/CartContext';
 import { useToast } from '../../context/ToastContext';
 import { FALLBACK_PRODUCT_IMAGE, formatCurrency } from '../../utils/format';
+import TextToSpeechButton from '../voice/TextToSpeechButton';
 import './AIInsightsPanel.css';
 
 export default function AIInsightsPanel({ onAskAboutProduct }) {
   const { items: cartItems, addItem } = useCart();
-  const { addToast } = useToast();
+  const { showToast } = useToast();
 
   const [insights, setInsights] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -88,7 +89,7 @@ export default function AIInsightsPanel({ onAskAboutProduct }) {
 
   const handleAddSingle = (product) => {
     const res = addItem(product, 1);
-    addToast(res.message, res.ok ? 'success' : 'error');
+    showToast(res.message, res.ok ? 'success' : 'error');
   };
 
   const handleAddBundle = (bundle) => {
@@ -100,9 +101,9 @@ export default function AIInsightsPanel({ onAskAboutProduct }) {
       else lastError = res.message;
     }
     if (addedCount > 0) {
-      addToast(`Added ${addedCount} item(s) from "${bundle.title}" to cart.`, 'success');
+      showToast(`Added ${addedCount} item(s) from "${bundle.title}" to cart.`, 'success');
     } else if (lastError) {
-      addToast(lastError, 'error');
+      showToast(lastError, 'error');
     }
   };
 
@@ -110,7 +111,7 @@ export default function AIInsightsPanel({ onAskAboutProduct }) {
     e.preventDefault();
     const numeric = Number(budgetInput);
     if (!Number.isFinite(numeric) || numeric <= 0) {
-      addToast('Enter a valid positive budget amount.', 'error');
+      showToast('Enter a valid positive budget amount.', 'error');
       return;
     }
     fetchInsights({ customBudget: numeric, isBudgetSubmit: true });
@@ -124,7 +125,7 @@ export default function AIInsightsPanel({ onAskAboutProduct }) {
       const { data } = await aiAPI.checkCompatibility(compatAnchorId, compatTargetId);
       setCompatResult(data);
     } catch (err) {
-      addToast(extractErrorMessage(err, 'Failed to check product compatibility.'), 'error');
+      showToast(extractErrorMessage(err, 'Failed to check product compatibility.'), 'error');
     } finally {
       setCompatLoading(false);
     }
@@ -215,9 +216,17 @@ export default function AIInsightsPanel({ onAskAboutProduct }) {
           </p>
         </div>
 
-        <button type="button" className="btn btn-outline btn-sm" onClick={() => fetchInsights()}>
-          <RefreshCw size={14} /> Refresh Insights
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <TextToSpeechButton
+            pageMode="insights"
+            label="Listen to My Recommendations"
+            variant="primary"
+            size="sm"
+          />
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => fetchInsights()}>
+            <RefreshCw size={14} /> Refresh Insights
+          </button>
+        </div>
       </div>
 
       {/* Quick Section Jumps */}

@@ -42,14 +42,7 @@ export default function CartPage() {
         {itemCount} {itemCount === 1 ? 'item' : 'items'} reserved for checkout
       </p>
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'minmax(0, 1.7fr) minmax(290px, 1fr)',
-          gap: 24,
-          alignItems: 'start',
-        }}
-      >
+      <div className="split-aside-layout">
         <div className="card">
           {items.map((item, idx) => (
             <div
@@ -128,7 +121,7 @@ export default function CartPage() {
           ))}
         </div>
 
-        <aside className="card card-pad" style={{ position: 'sticky', top: 96 }}>
+        <aside className="card card-pad split-aside-sticky">
           <h2 style={{ fontSize: 19, fontWeight: 800, marginBottom: 16 }}>Order Summary</h2>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 14.5 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--color-text-secondary)' }}>

@@ -32,6 +32,11 @@ class Product(models.Model):
     )
     image_url = models.URLField(max_length=500, blank=True, default='')
     rating = models.DecimalField(max_digits=3, decimal_places=2, default=4.50)
+    brand = models.CharField(max_length=120, blank=True, default='')
+    specifications = models.JSONField(default=dict, blank=True)
+    warranty_info = models.CharField(max_length=255, blank=True, default='')
+    compatibility_tags = models.JSONField(default=list, blank=True)
+    discount_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0)
     is_active = models.BooleanField(default=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -46,6 +51,10 @@ class Product(models.Model):
         constraints = [
             models.CheckConstraint(condition=Q(price__gte=0), name='chk_products_price_nonneg'),
             models.CheckConstraint(condition=Q(stock__gte=0), name='chk_products_stock_nonneg'),
+            models.CheckConstraint(
+                condition=Q(discount_percent__gte=0) & Q(discount_percent__lte=90),
+                name='chk_products_discount_range',
+            ),
         ]
 
     def __str__(self):

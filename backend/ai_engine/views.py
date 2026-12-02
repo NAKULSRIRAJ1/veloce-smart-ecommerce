@@ -52,8 +52,30 @@ class AssistantHistoryView(APIView):
         session = AssistantSession.objects.filter(session_key=session_key).first()
         if not session:
             return Response({'messages': []})
-        messages = session.messages.all()[:50]
-        return Response({'messages': AssistantMessageSerializer(messages, many=True).data})
+
+        # Ensure authenticated customer sessions are isolated per customer
+        customer = getattr(request.user, 'customer_profile', None) if request.user.is_authenticated else None
+        if session.customer_id and (not customer or session.customer_id != customer.cust_id):
+            return Response({'messages': []})
+
+        messages = list(session.messages.all()[:50])
+        all_ref_ids = {pid for m in messages for pid in (m.referenced_products or [])}
+        prod_map = {}
+        if all_ref_ids:
+            from products.serializers import ProductSerializer
+
+            prods = Product.objects.select_related('category').filter(prod_id__in=all_ref_ids, is_active=True)
+            prod_map = {p.prod_id: ProductSerializer(p).data for p in prods}
+
+        serialized_messages = []
+        for m in messages:
+            item = AssistantMessageSerializer(m).data
+            item['products'] = [prod_map[pid] for pid in (m.referenced_products or []) if pid in prod_map]
+            item['comparison'] = (m.metadata or {}).get('comparison')
+            item['response_mode'] = (m.metadata or {}).get('response_mode', 'DATABASE_NLP')
+            serialized_messages.append(item)
+
+        return Response({'messages': serialized_messages})
 
 
 class DemandForecastView(APIView):
@@ -95,15 +117,28 @@ class ProductReviewListCreateView(APIView):
             neutral=Count('review_id', filter=Q(sentiment_label=ProductReview.SENTIMENT_NEUTRAL)),
             negative=Count('review_id', filter=Q(sentiment_label=ProductReview.SENTIMENT_NEGATIVE)),
             avg_rating=Avg('rating'),
+            avg_sentiment_score=Avg('sentiment_score'),
         )
-        reviews = qs.order_by('-created_at')[:50]
+        reviews = list(qs.order_by('-created_at')[:50])
+        total = summary['total'] or 0
+        pos = summary['positive'] or 0
+
+        phrase_counts = {}
+        for rev in reviews:
+            for phrase in (rev.key_phrases or []):
+                phrase_counts[phrase] = phrase_counts.get(phrase, 0) + 1
+        top_keywords = [k for k, _ in sorted(phrase_counts.items(), key=lambda x: x[1], reverse=True)[:6]]
+
         return Response({
             'summary': {
-                'total': summary['total'] or 0,
-                'positive': summary['positive'] or 0,
+                'total': total,
+                'positive': pos,
                 'neutral': summary['neutral'] or 0,
                 'negative': summary['negative'] or 0,
+                'positive_pct': round((pos / total) * 100, 1) if total else 0.0,
                 'avg_rating': round(float(summary['avg_rating'] or 0), 2),
+                'avg_sentiment_score': round(float(summary['avg_sentiment_score'] or 0), 3),
+                'top_keywords': top_keywords,
             },
             'results': ProductReviewSerializer(reviews, many=True).data,
         })
@@ -159,6 +194,7 @@ class SentimentAnalyticsView(APIView):
         analytics = get_sentiment_analytics()
         return Response({
             'summary': analytics['summary'],
+            'model_info': analytics['model_info'],
             'distribution': analytics['distribution'],
             'monthly_trends': analytics['monthly_trends'],
             'complaint_topics': analytics['complaint_topics'],

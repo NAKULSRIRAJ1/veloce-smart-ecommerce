@@ -14,24 +14,44 @@ def _forecast_single_product(product, daily_series, lookback_days=120):
     """
     Fit a Ridge regression trend model + recency-weighted velocity estimator
     on a product's daily historical sales series to predict next 7d and 30d demand.
+    Always guards against negative forecasts, negative restock, and sparse history.
     """
     total_units = float(daily_series.sum())
+    non_zero_days = int((daily_series > 0).sum())
     historical_30d = int(daily_series.iloc[-30:].sum())
     recent_14d_avg = float(daily_series.iloc[-14:].mean())
-    prior_30d_avg = float(daily_series.iloc[-60:-30].mean()) if len(daily_series) >= 60 else float(daily_series.mean())
+    prior_30d_avg = (
+        float(daily_series.iloc[-60:-30].mean())
+        if len(daily_series) >= 60
+        else float(daily_series.mean())
+    )
 
     if total_units == 0:
+        risk = DemandForecast.RISK_CRITICAL if product.stock == 0 else (
+            DemandForecast.RISK_LOW if product.stock <= 5 else DemandForecast.RISK_HEALTHY
+        )
+        restock = 10 if product.stock == 0 else (5 if product.stock <= 5 else 0)
+        explanation = (
+            f'Insufficient sales history (0 units sold in last {lookback_days} days). '
+            + (
+                'Product is currently out of stock; suggested minimum restock of 10 units.'
+                if product.stock == 0
+                else f'Current stock is {product.stock} units ({risk} status).'
+            )
+        )
         return {
             'predicted_7d_units': 0.0,
             'predicted_30d_units': 0.0,
             'daily_velocity': 0.0,
             'historical_30d_units': 0,
-            'current_stock_snapshot': product.stock,
-            'projected_stockout_days': None,
-            'recommended_restock_qty': 0 if product.stock > 5 else 10,
-            'shortage_risk': DemandForecast.RISK_WARNING if product.stock <= 5 else DemandForecast.RISK_HEALTHY,
+            'current_stock_snapshot': max(0, int(product.stock)),
+            'projected_stockout_days': 0.0 if product.stock == 0 else None,
+            'recommended_restock_qty': max(0, restock),
+            'shortage_risk': risk,
             'trend_direction': DemandForecast.TREND_STABLE,
-            'confidence_score': 0.35,
+            'confidence_score': 0.32,
+            'insufficient_data': True,
+            'explanation': explanation,
         }
 
     # Build time-series features for Ridge regression on rolling 7-day demand
@@ -54,15 +74,13 @@ def _forecast_single_product(product, daily_series, lookback_days=120):
     ridge_7_daily = np.clip(model.predict(X_7), 0.0, None)
     ridge_30_daily = np.clip(model.predict(X_30), 0.0, None)
 
-    # Blend Ridge regression projection (55%) with recency-weighted velocity (45%)
     long_avg = float(daily_series.mean())
     blended_recent_vel = 0.65 * recent_14d_avg + 0.35 * long_avg
 
-    pred_7d = round(float(0.55 * ridge_7_daily.sum() + 0.45 * (blended_recent_vel * 7.0)), 2)
-    pred_30d = round(float(0.55 * ridge_30_daily.sum() + 0.45 * (blended_recent_vel * 30.0)), 2)
-    daily_vel = round(pred_30d / 30.0, 3)
+    pred_7d = max(0.0, round(float(0.55 * ridge_7_daily.sum() + 0.45 * (blended_recent_vel * 7.0)), 2))
+    pred_30d = max(0.0, round(float(0.55 * ridge_30_daily.sum() + 0.45 * (blended_recent_vel * 30.0)), 2))
+    daily_vel = max(0.0, round(pred_30d / 30.0, 3))
 
-    # Trend classification comparing recent velocity vs prior period
     slope_ratio = (recent_14d_avg - prior_30d_avg) / max(prior_30d_avg, 0.05)
     if slope_ratio > 0.15:
         trend = DemandForecast.TREND_GROWING
@@ -71,16 +89,15 @@ def _forecast_single_product(product, daily_series, lookback_days=120):
     else:
         trend = DemandForecast.TREND_STABLE
 
-    # Stockout horizon & shortage risk
     if daily_vel > 0:
-        stockout_days = round(product.stock / daily_vel, 1)
+        stockout_days = round(max(0.0, product.stock / daily_vel), 1)
     else:
         stockout_days = None
 
     if product.stock == 0 or (pred_7d > 0 and product.stock < pred_7d):
         risk = DemandForecast.RISK_CRITICAL
-    elif pred_30d > 0 and product.stock < pred_30d:
-        risk = DemandForecast.RISK_WARNING
+    elif (pred_30d > 0 and product.stock < pred_30d) or product.stock <= 5:
+        risk = DemandForecast.RISK_LOW
     else:
         risk = DemandForecast.RISK_HEALTHY
 
@@ -88,23 +105,43 @@ def _forecast_single_product(product, daily_series, lookback_days=120):
     target_stock = int(np.ceil(pred_30d * 1.2))
     restock_qty = max(0, target_stock - product.stock)
 
-    # Model confidence based on sample density and variance stability
-    non_zero_days = int((daily_series > 0).sum())
-    r2 = max(0.0, float(model.score(X, y))) if np.std(y) > 0 else 0.5
+    insufficient_data = non_zero_days < 3
+    r2 = max(0.0, float(model.score(X, y))) if np.std(y) > 0 else 0.45
     density_bonus = min(0.45, non_zero_days / 25.0)
-    confidence = round(min(0.96, max(0.42, 0.40 + 0.35 * r2 + density_bonus * 0.4)), 3)
+    confidence = round(min(0.96, max(0.38, 0.38 + 0.35 * r2 + density_bonus * 0.4)), 3)
+    if insufficient_data:
+        confidence = min(confidence, 0.55)
+
+    stockout_note = (
+        f'Projected stockout in ~{stockout_days} days.'
+        if stockout_days is not None
+        else 'Sufficient stock for baseline demand.'
+    )
+    sparse_note = ' (Limited order history; conservative estimate.)' if insufficient_data else ''
+    restock_note = (
+        f' Recommend +{restock_qty} units (20% safety buffer).'
+        if restock_qty > 0
+        else ' Current stock meets 30-day safety target.'
+    )
+    explanation = (
+        f'{int(total_units)} units sold across {non_zero_days} active day(s) '
+        f'({historical_30d} in last 30d; {daily_vel:.2f}/day velocity, {trend.lower()} trend). '
+        f'{stockout_note}{restock_note}{sparse_note}'
+    )
 
     return {
         'predicted_7d_units': pred_7d,
         'predicted_30d_units': pred_30d,
         'daily_velocity': daily_vel,
         'historical_30d_units': historical_30d,
-        'current_stock_snapshot': product.stock,
+        'current_stock_snapshot': max(0, int(product.stock)),
         'projected_stockout_days': stockout_days,
         'recommended_restock_qty': restock_qty,
         'shortage_risk': risk,
         'trend_direction': trend,
         'confidence_score': confidence,
+        'insufficient_data': insufficient_data,
+        'explanation': explanation,
     }
 
 
@@ -137,7 +174,6 @@ def generate_and_store_forecasts(lookback_days=120):
             if day_key in prod_daily[pid].index:
                 prod_daily[pid].loc[day_key] += float(qty)
 
-    # Replace previous forecast snapshot cleanly or append new batch
     DemandForecast.objects.all().delete()
     forecasts_to_create = []
     for product in products:
@@ -154,7 +190,7 @@ def generate_and_store_forecasts(lookback_days=120):
 def get_forecast_dashboard_data(force_refresh=False):
     """
     Return persisted DemandForecast metrics plus store-wide historical vs.
-    forecasted 30-day unit trajectory for admin charts.
+    forecasted 30-day unit trajectory for manager & admin charts.
     """
     forecasts = list(
         DemandForecast.objects.select_related('product', 'product__category')
@@ -163,7 +199,6 @@ def get_forecast_dashboard_data(force_refresh=False):
     if force_refresh or not forecasts:
         forecasts = generate_and_store_forecasts()
 
-    # Build store-wide weekly historical vs next-4-weeks forecasted timeline
     now = timezone.now()
     hist_start = (now - timedelta(days=83)).date()
     order_rows = list(
@@ -205,14 +240,14 @@ def get_forecast_dashboard_data(force_refresh=False):
         })
 
     critical_items = [f for f in forecasts if f.shortage_risk == DemandForecast.RISK_CRITICAL]
-    warning_items = [f for f in forecasts if f.shortage_risk == DemandForecast.RISK_WARNING]
+    low_items = [f for f in forecasts if f.shortage_risk == DemandForecast.RISK_LOW]
 
     return {
         'summary': {
             'total_predicted_7d_units': total_7d,
             'total_predicted_30d_units': total_30d,
             'critical_shortage_count': len(critical_items),
-            'warning_shortage_count': len(warning_items),
+            'low_shortage_count': len(low_items),
             'products_analyzed': len(forecasts),
             'last_generated_at': forecasts[0].generated_at if forecasts else None,
             'model_name': forecasts[0].model_name if forecasts else 'Ridge-Velocity-TimeSeries-v1',

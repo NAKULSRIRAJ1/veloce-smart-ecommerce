@@ -46,6 +46,11 @@ CREATE TABLE IF NOT EXISTS products (
     category_id INTEGER NOT NULL REFERENCES categories(category_id) ON DELETE RESTRICT,
     image_url VARCHAR(500) NOT NULL DEFAULT '',
     rating NUMERIC(3, 2) NOT NULL DEFAULT 4.50,
+    brand VARCHAR(120) NOT NULL DEFAULT '',
+    specifications JSONB NOT NULL DEFAULT '{}'::jsonb,
+    warranty_info VARCHAR(255) NOT NULL DEFAULT '',
+    compatibility_tags JSONB NOT NULL DEFAULT '[]'::jsonb,
+    discount_percent NUMERIC(5, 2) NOT NULL DEFAULT 0 CHECK (discount_percent >= 0 AND discount_percent <= 90),
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -169,6 +174,8 @@ CREATE TABLE IF NOT EXISTS ai_demand_forecasts (
     shortage_risk VARCHAR(20) NOT NULL DEFAULT 'HEALTHY',
     trend_direction VARCHAR(20) NOT NULL DEFAULT 'STABLE',
     confidence_score DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    insufficient_data BOOLEAN NOT NULL DEFAULT FALSE,
+    explanation TEXT NOT NULL DEFAULT '',
     model_name VARCHAR(80) NOT NULL DEFAULT 'Ridge-Velocity-TimeSeries-v1',
     generated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

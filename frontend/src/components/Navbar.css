@@ -163,4 +163,7 @@
 @media (max-width: 640px) {
   .nav-search { display: none; }
   .brand-text { font-size: 17px; }
+  .nav-auth-desktop { display: none !important; }
+  .cart-label-text { display: none; }
+  .cart-btn { padding: 7px 11px; }
 }

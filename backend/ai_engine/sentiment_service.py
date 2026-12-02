@@ -34,7 +34,7 @@ TRAINING_CORPUS = [
     ("Smooth stabilization and intuitive controls, ideal for travel vlogs.", "POSITIVE"),
     ("Fantastic upgrade over my older model, totally satisfied.", "POSITIVE"),
 
-    # NEGATIVE
+    # NEGATIVE (including explicit negations)
     ("Terrible battery life, dies after two hours and takes forever to charge.", "NEGATIVE"),
     ("Stopped working after one week. Very disappointed with the poor durability.", "NEGATIVE"),
     ("Bluetooth keeps disconnecting randomly and microphone sounds muffled.", "NEGATIVE"),
@@ -55,6 +55,8 @@ TRAINING_CORPUS = [
     ("Charging port became loose and stopped recognizing cables.", "NEGATIVE"),
     ("Fails to hold temperature steady and leaks slightly from the lid.", "NEGATIVE"),
     ("Waste of money, would not recommend to anyone.", "NEGATIVE"),
+    ("Never works properly, bad quality and not reliable.", "NEGATIVE"),
+    ("Really bad experience, broken out of the box and not functional.", "NEGATIVE"),
 
     # NEUTRAL
     ("It works fine for basic everyday use, nothing extraordinary.", "NEUTRAL"),
@@ -112,17 +114,24 @@ def _extract_key_phrases(text, max_phrases=4):
 def classify_review_sentiment(text, rating=None):
     """
     Classify review text into POSITIVE, NEUTRAL, or NEGATIVE using TF-IDF + Logistic Regression.
-    Returns label, continuous sentiment_score [-1, 1], confidence [0, 1], and key_phrases.
+    Handles empty, very short, and malformed/punctuation-only text safely.
+    Limitation: lightweight domain-trained linear classifier; complex sarcasm or
+    mixed multi-sentence nuance may have lower confidence than a full LLM.
     """
     clean_text = (text or '').strip()
-    if not clean_text:
+    alpha_tokens = re.findall(r'[a-zA-Z]{2,}', clean_text)
+
+    if not clean_text or len(alpha_tokens) == 0:
         return {
             'sentiment_label': ProductReview.SENTIMENT_NEUTRAL,
             'sentiment_score': 0.0,
-            'confidence': 0.5,
+            'confidence': 0.35,
             'key_phrases': [],
+            'analysis_note': 'Insufficient alphabetic text for confident classification; defaulted to neutral.',
         }
 
+    # Handle very short reviews (1-2 tokens) with explicit negation & lexicon safety
+    negation_hits = bool(re.search(r'\b(?:not|never|no|hardly|barely)\s+(?:good|great|worth|working|reliable|happy|recommended)\b', clean_text.lower()))
     pipeline = _get_sentiment_pipeline()
     probs = pipeline.predict_proba([clean_text])[0]
     classes = list(pipeline.classes_)
@@ -132,11 +141,15 @@ def classify_review_sentiment(text, rating=None):
     p_neg = prob_map.get('NEGATIVE', 0.0)
     p_neu = prob_map.get('NEUTRAL', 0.0)
 
+    if negation_hits:
+        p_neg = min(0.95, p_neg + 0.30)
+        p_pos = max(0.02, p_pos - 0.20)
+
     # Subtle calibration when numeric star rating strongly clarifies ambiguous text
     if rating is not None:
-        if rating <= 2 and p_neg >= 0.25:
+        if rating <= 2 and p_neg >= 0.22:
             p_neg = min(0.95, p_neg + 0.15)
-        elif rating >= 4 and p_pos >= 0.25:
+        elif rating >= 4 and p_pos >= 0.22:
             p_pos = min(0.95, p_pos + 0.15)
 
     total = p_pos + p_neg + p_neu
@@ -154,11 +167,19 @@ def classify_review_sentiment(text, rating=None):
         label = ProductReview.SENTIMENT_NEUTRAL
         conf = max(p_neu, 1.0 - abs(score))
 
+    if len(alpha_tokens) < 3:
+        conf = min(conf, 0.62)
+
     return {
         'sentiment_label': label,
         'sentiment_score': score,
         'confidence': round(float(conf), 4),
         'key_phrases': _extract_key_phrases(clean_text),
+        'analysis_note': (
+            'Short review text analyzed with calibrated confidence.'
+            if len(alpha_tokens) < 3
+            else 'Classified via TF-IDF + Logistic Regression NLP pipeline.'
+        ),
     }
 
 
@@ -323,6 +344,10 @@ def get_sentiment_analytics():
             'satisfaction_rate': satisfaction_rate,
             'avg_sentiment_score': round(float(counts['avg_score'] or 0.0), 3),
             'avg_star_rating': round(float(counts['avg_rating'] or 0.0), 2),
+        },
+        'model_info': {
+            'architecture': 'TF-IDF (1-2 grams) + Logistic Regression + Negation Calibration',
+            'limitations': 'Lightweight supervised linear NLP model trained on curated domain review patterns; nuanced sarcasm or highly idiomatic mixed paragraphs may carry moderate confidence.',
         },
         'distribution': distribution,
         'monthly_trends': monthly_trends,

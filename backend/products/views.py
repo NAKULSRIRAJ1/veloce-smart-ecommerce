@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Count, Q, Sum, Value
 from django.db.models.deletion import ProtectedError
 from django.db.models.functions import Coalesce
@@ -155,6 +156,7 @@ class ProductViewSet(ModelViewSet):
 
         reason = InventoryLog.REASON_RESTOCK if qty > 0 else InventoryLog.REASON_MANUAL_ADJUSTMENT
         updated = adjust_product_stock(product, qty, reason, note=note)
+        cache.delete('rec_trend_scores_v1')
         return Response(ProductSerializer(updated).data, status=status.HTTP_200_OK)
 
 

@@ -181,17 +181,18 @@ export default function OrdersPage() {
               </button>
             </div>
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, fontSize: 14 }}>
+              <div className="form-grid-2" style={{ fontSize: 14 }}>
                 <div><strong>Status:</strong> {selectedOrder.status}</div>
                 <div><strong>Order Date:</strong> {formatDateTime(selectedOrder.order_date)}</div>
                 <div><strong>Payment:</strong> {selectedOrder.payment?.method} ({selectedOrder.payment?.status})</div>
                 <div><strong>Ref:</strong> {selectedOrder.payment?.transaction_ref || '—'}</div>
-                <div style={{ gridColumn: '1 / -1' }}>
+                <div className="form-span-full">
                   <strong>Delivery:</strong> {selectedOrder.shipping_name}, {selectedOrder.shipping_address},{' '}
                   {selectedOrder.shipping_city} ({selectedOrder.shipping_phone})
                 </div>
               </div>
 
+              <div className="table-wrap">
               <table className="data-table">
                 <thead>
                   <tr>
@@ -212,6 +213,7 @@ export default function OrdersPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
 
               <div style={{ textAlign: 'right', fontSize: 18, fontWeight: 800 }}>
                 Total: {formatCurrency(selectedOrder.total_amount)}

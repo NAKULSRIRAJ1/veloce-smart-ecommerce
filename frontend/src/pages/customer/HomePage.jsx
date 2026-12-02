@@ -24,7 +24,7 @@ import './HomePage.css';
 const CATEGORY_ICONS = [Headphones, Cpu, Home, Camera, Watch, Briefcase];
 
 export default function HomePage() {
-  const { isAuthenticated, isAdmin } = useAuth();
+  const { isAuthenticated, isManagement } = useAuth();
   const [categories, setCategories] = useState([]);
   const [personalized, setPersonalized] = useState({ mode: '', weights: {}, results: [] });
   const [trending, setTrending] = useState([]);
@@ -48,7 +48,7 @@ export default function HomePage() {
       setTrending(trendRes.data.results || []);
       setBestSellers(bestRes.data.results || []);
 
-      if (isAuthenticated && !isAdmin) {
+      if (isAuthenticated && !isManagement) {
         const recentRes = await recommendationsAPI.getRecentlyViewed();
         setRecentlyViewed(recentRes.data.results || []);
       } else {
@@ -63,7 +63,10 @@ export default function HomePage() {
 
   useEffect(() => {
     loadHomeData();
-  }, [isAuthenticated, isAdmin]);
+  }, [isAuthenticated, isManagement]);
+
+  const workspaceCategory = categories.find((c) => c.name.toLowerCase().includes('computing') || c.name.toLowerCase().includes('workspace'));
+  const workspaceUrl = workspaceCategory ? `/products?category=${workspaceCategory.category_id}` : '/products';
 
   const showcaseItems = (trending.length > 0 ? trending.map((r) => r.product) : bestSellers).slice(0, 2);
 
@@ -250,7 +253,7 @@ export default function HomePage() {
                 compatible monitors, acoustics, and travel carry without endless scrolling.
               </p>
             </div>
-            <Link to="/products?category=2" className="btn btn-primary btn-lg" style={{ background: '#FFFFFF', color: '#111827' }}>
+            <Link to={workspaceUrl} className="btn btn-primary btn-lg" style={{ background: '#FFFFFF', color: '#111827' }}>
               Shop Workspace Gear
               <ArrowRight size={17} />
             </Link>

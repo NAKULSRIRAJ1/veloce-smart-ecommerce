@@ -210,7 +210,7 @@ export default function AdminLayout({ portalType = 'admin' }) {
               >
                 {user?.name?.slice(0, 2).toUpperCase() || 'MG'}
               </div>
-              <div style={{ lineHeight: 1.2 }}>
+              <div className="admin-user-meta" style={{ lineHeight: 1.2 }}>
                 <div style={{ fontSize: 13.5, fontWeight: 700 }}>{user?.name || roleLabel}</div>
                 <div style={{ fontSize: 11.5, color: 'var(--color-muted)' }}>{roleLabel}</div>
               </div>

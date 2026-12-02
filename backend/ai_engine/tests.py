@@ -109,6 +109,23 @@ class AIEngineModuleTests(APITestCase):
         # Conversation persisted in database
         self.assertTrue(AssistantMessage.objects.filter(session__session_key='test-sess-1').count() >= 6)
 
+        # Follow-up contextual query
+        follow_res = self.client.post('/api/ai/assistant/chat/', {
+            'query': 'are those in stock?',
+            'session_key': 'test-sess-1',
+        }, format='json')
+        self.assertEqual(follow_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(follow_res.data['intent'], 'FOLLOWUP_STOCK')
+
+        # Irrelevant off-topic query handled gracefully without returning random products
+        off_res = self.client.post('/api/ai/assistant/chat/', {
+            'query': 'what is the weather in Tokyo tomorrow?',
+            'session_key': 'test-sess-1',
+        }, format='json')
+        self.assertEqual(off_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(off_res.data['intent'], 'OUT_OF_SCOPE')
+        self.assertEqual(len(off_res.data['products']), 0)
+
     def test_demand_forecasting_admin_permissions_and_predictions(self):
         # Customer blocked from forecasting endpoint
         self.client.force_authenticate(user=self.cust_user)
@@ -124,9 +141,23 @@ class AIEngineModuleTests(APITestCase):
 
         hp_forecast = next(f for f in res.data['forecasts'] if f['product'] == self.p_headphones.prod_id)
         self.assertGreater(hp_forecast['predicted_30d_units'], 0)
-        self.assertIn(hp_forecast['shortage_risk'], ['CRITICAL', 'WARNING'])
+        self.assertIn(hp_forecast['shortage_risk'], ['CRITICAL', 'LOW'])
+        self.assertTrue(len(hp_forecast['explanation']) > 10)
+
+        # Sparse-data product handled cleanly without negative values
+        mon_forecast = next(f for f in res.data['forecasts'] if f['product'] == self.p_monitor.prod_id)
+        self.assertTrue(mon_forecast['insufficient_data'])
+        self.assertGreaterEqual(mon_forecast['predicted_7d_units'], 0)
+        self.assertGreaterEqual(mon_forecast['recommended_restock_qty'], 0)
 
     def test_review_sentiment_classification_and_admin_analytics(self):
+        from ai_engine.sentiment_service import classify_review_sentiment
+
+        # Malformed / empty review fallback
+        malformed = classify_review_sentiment('!!! ??? 123')
+        self.assertEqual(malformed['sentiment_label'], ProductReview.SENTIMENT_NEUTRAL)
+        self.assertLessEqual(malformed['confidence'], 0.5)
+
         self.client.force_authenticate(user=self.cust_user)
 
         pos_res = self.client.post('/api/ai/reviews/', {
@@ -155,3 +186,186 @@ class AIEngineModuleTests(APITestCase):
         self.assertEqual(analytics_res.data['summary']['positive_count'], 1)
         self.assertEqual(analytics_res.data['summary']['negative_count'], 1)
         self.assertTrue(len(analytics_res.data['complaint_topics']) >= 1)
+
+    def test_personal_ai_insights_workflow_isolation_cold_start_and_compatibility(self):
+        # Create rich catalog items for laptop, compatible accessories (including one OOS), upgrade/budget peers, and camera mismatch
+        laptop = Product.objects.create(
+            name='AeroBook 14 Creator Ultrabook',
+            sku='CMP-LPT-204',
+            brand='AeroBook',
+            description='Ultra-thin magnesium alloy laptop with 16-core processor, 32GB unified memory, and OLED display',
+            price=Decimal('1299.00'),
+            stock=8,
+            category=self.cat_desk,
+            rating=Decimal('4.90'),
+            warranty_info='2-year Creator Care warranty',
+            compatibility_tags=['laptop', 'thunderbolt4', 'usb-c', 'laptop-accessory', 'carry-16in'],
+            discount_percent=Decimal('5.00'),
+            specifications={
+                'Processor': '16-core creator SoC',
+                'Memory': '32GB unified RAM',
+                'Storage': '1TB NVMe SSD',
+                'Best For': 'Engineering and 4K video editing',
+                'Things To Know': '32GB unified memory is non-upgradable after purchase.',
+                'Care & Usage Tips': 'Use a 140W GaN charger for peak fast charging.',
+            },
+        )
+        hub = Product.objects.create(
+            name='Thunderbolt 4 Pro Desk Hub',
+            sku='CMP-HUB-205',
+            brand='Veloce Dock',
+            description='12-in-1 aluminum workstation dock',
+            price=Decimal('219.00'),
+            stock=14,
+            category=self.cat_desk,
+            rating=Decimal('4.80'),
+            compatibility_tags=['thunderbolt4', 'usb-c', 'laptop-accessory', 'accessory'],
+            discount_percent=Decimal('10.00'),
+        )
+        mouse = Product.objects.create(
+            name='Precision Ergonomic Wireless Mouse',
+            sku='CMP-MSE-202',
+            brand='Veloce Peripherals',
+            description='8000 DPI wireless creator mouse',
+            price=Decimal('99.00'),
+            stock=20,
+            category=self.cat_desk,
+            rating=Decimal('4.75'),
+            compatibility_tags=['usb-c', 'laptop-accessory', 'accessory'],
+        )
+        stand = Product.objects.create(
+            name='Machined Aluminum Laptop Stand',
+            sku='CMP-STD-206',
+            brand='Forma Desk',
+            description='Elevated ergonomic desk riser',
+            price=Decimal('69.00'),
+            stock=18,
+            category=self.cat_desk,
+            rating=Decimal('4.60'),
+            compatibility_tags=['laptop-accessory', 'accessory'],
+        )
+        oos_accessory = Product.objects.create(
+            name='Unavailable USB-C Cooling Dock',
+            sku='CMP-OOS-999',
+            brand='TestBrand',
+            description='Temporarily out of stock accessory',
+            price=Decimal('59.00'),
+            stock=0,
+            category=self.cat_desk,
+            rating=Decimal('4.50'),
+            compatibility_tags=['laptop-accessory', 'usb-c', 'accessory'],
+        )
+        cam_cat = Category.objects.create(name='Photography & Optics', description='Cameras and lenses')
+        camera = Product.objects.create(
+            name='Fujinon-Style X100 Mirrorless Camera',
+            sku='PHO-CAM-401',
+            brand='Fujinon-Style Optics',
+            description='Fixed 23mm f/2 prime camera',
+            price=Decimal('1399.00'),
+            stock=5,
+            category=cam_cat,
+            compatibility_tags=['camera', 'camera-accessory'],
+        )
+        lens = Product.objects.create(
+            name='Cinema 35mm f/1.4 Prime Lens',
+            sku='PHO-LNS-402',
+            brand='Veloce Cinema Optics',
+            description='Interchangeable prime lens',
+            price=Decimal('649.00'),
+            stock=6,
+            category=cam_cat,
+            compatibility_tags=['camera-accessory', 'lens', 'accessory'],
+        )
+
+        # Fresh user with zero orders verifies cold-start + isolation from self.customer
+        user_b = User.objects.create_user(
+            email='coldstart@ai.test',
+            name='Cold Start Shopper',
+            password='CustomerPass123!',
+            role='CUSTOMER',
+        )
+        Customer.objects.create(
+            user=user_b,
+            name='Cold Start Shopper',
+            email='coldstart@ai.test',
+            city='Pune',
+        )
+
+        # Buyer purchases AeroBook 14 Creator Ultrabook
+        laptop_order = Order.objects.create(
+            customer=self.customer,
+            status=Order.STATUS_COMPLETED,
+            total_amount=laptop.price,
+        )
+        OrderItem.objects.create(
+            order=laptop_order,
+            product=laptop,
+            quantity=1,
+            price=laptop.price,
+        )
+
+        self.client.force_authenticate(user=self.cust_user)
+        insights_res = self.client.post('/api/ai/insights/', {'budget': 300}, format='json')
+        self.assertEqual(insights_res.status_code, status.HTTP_200_OK)
+        data = insights_res.data
+
+        self.assertFalse(data['is_cold_start'])
+        purchased_ids = {p['prod_id']: p for p in data['purchased_product_insights']}
+        self.assertIn(laptop.prod_id, purchased_ids)
+        laptop_insight = purchased_ids[laptop.prod_id]
+        self.assertEqual(laptop_insight['brand'], 'AeroBook')
+        self.assertEqual(laptop_insight['specifications']['Processor'], '16-core creator SoC')
+        self.assertIn('2-year Creator Care warranty', laptop_insight['warranty_info'])
+
+        # Compatible in-stock accessories recommended; OOS accessory excluded
+        comp_ids = [a['prod_id'] for a in data['complementary_accessories']]
+        self.assertIn(hub.prod_id, comp_ids)
+        self.assertIn(mouse.prod_id, comp_ids)
+        self.assertNotIn(oos_accessory.prod_id, comp_ids)
+
+        # Smart bundles contain only in-stock items
+        self.assertTrue(len(data['smart_bundles']) >= 1)
+        for bundle in data['smart_bundles']:
+            for b_item in bundle['items']:
+                self.assertGreater(b_item['stock'], 0)
+
+        # Budget optimizer honors budget ceiling
+        self.assertLessEqual(data['budget_optimizer']['total_cost'], 300.0)
+        self.assertTrue(len(data['budget_optimizer']['items']) >= 1)
+
+        # Personalized deals strictly expose real DB discounts (> 0)
+        deal_ids = [d['prod_id'] for d in data['personalized_deals']]
+        self.assertIn(hub.prod_id, deal_ids)
+        self.assertNotIn(mouse.prod_id, deal_ids)
+
+        # Recent recurring headphone orders in setUp are well within cycle -> honest NO_ITEMS_DUE status
+        self.assertEqual(data['smart_restock_reminders']['status'], 'NO_ITEMS_DUE')
+
+        # Ask About My Purchase uses owned specs & warranty
+        ask_res = self.client.post('/api/ai/assistant/chat/', {
+            'query': 'Explain specifications, warranty, things to know, and compatible accessories for my AeroBook 14 Creator Ultrabook',
+            'session_key': 'advisor-sess-1',
+        }, format='json')
+        self.assertEqual(ask_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(ask_res.data['intent'], 'PERSONAL_PURCHASE_QA')
+        self.assertIn('16-core creator SoC', ask_res.data['reply'])
+        self.assertIn('2-year Creator Care warranty', ask_res.data['reply'])
+
+        # Compatibility endpoint verifies both positive and incompatible hardware pairs
+        ok_compat = self.client.get(f'/api/ai/compatibility/?purchased_id={laptop.prod_id}&target_id={hub.prod_id}')
+        self.assertEqual(ok_compat.status_code, status.HTTP_200_OK)
+        self.assertTrue(ok_compat.data['compatible'])
+
+        bad_compat = self.client.get(f'/api/ai/compatibility/?purchased_id={camera.prod_id}&target_id={lens.prod_id}')
+        self.assertEqual(bad_compat.status_code, status.HTTP_200_OK)
+        self.assertFalse(bad_compat.data['compatible'])
+        self.assertEqual(bad_compat.data['status'], 'INCOMPATIBLE')
+
+        # Customer B isolation + cold-start strategy verification
+        self.client.force_authenticate(user=user_b)
+        cold_res = self.client.post('/api/ai/insights/', {'cart_ids': [stand.prod_id]}, format='json')
+        self.assertEqual(cold_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(cold_res.data['is_cold_start'])
+        self.assertEqual(len(cold_res.data['purchased_product_insights']), 0)
+        self.assertIn('Cold-Start', cold_res.data['cold_start_strategy'])
+        self.assertEqual(cold_res.data['smart_restock_reminders']['status'], 'INSUFFICIENT_HISTORY')

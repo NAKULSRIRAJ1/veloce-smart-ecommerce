@@ -1,6 +1,8 @@
+import json
+import os
 import re
+import urllib.request
 import uuid
-from decimal import Decimal
 from django.db.models import Avg, Count
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -8,6 +10,21 @@ from sklearn.metrics.pairwise import cosine_similarity
 from products.models import Category, Product
 from products.serializers import ProductSerializer
 from .models import AssistantMessage, AssistantSession, ProductReview
+
+
+SHOPPING_INTENT_KEYWORDS = {
+    'buy', 'shop', 'recommend', 'suggest', 'find', 'search', 'looking', 'need', 'want',
+    'price', 'cost', 'budget', 'cheap', 'cheapest', 'affordable', 'expensive', 'under',
+    'below', 'over', 'above', 'between', 'compare', 'vs', 'versus', 'difference',
+    'stock', 'available', 'availability', 'sku', 'spec', 'specs', 'rating', 'review',
+    'gift', 'best', 'top', 'popular', 'trending', 'product', 'products', 'item', 'gear',
+    'cheaper', 'another', 'more', 'first', 'second', 'these', 'those', 'them', 'option',
+    'audio', 'headphone', 'headphones', 'earbud', 'earbuds', 'speaker', 'mic', 'microphone',
+    'laptop', 'keyboard', 'mouse', 'monitor', 'hub', 'dock', 'desk', 'workspace', 'stand',
+    'smart', 'home', 'lamp', 'purifier', 'thermostat', 'kettle', 'light', 'camera', 'lens',
+    'tripod', 'gimbal', 'watch', 'smartwatch', 'ring', 'fitness', 'backpack', 'charger',
+    'organizer', 'sunglasses', 'wireless', 'bluetooth', 'usb', '4k', 'anc',
+}
 
 
 def _extract_budget(query_lower):
@@ -84,7 +101,6 @@ def _match_products_tfidf(query, products, top_k=6):
 
 def _split_compare_targets(query, products):
     """Identify 2-3 products specifically targeted for comparison."""
-    # Split around 'vs', 'versus', 'or', 'and' to match distinct halves when possible
     parts = re.split(r'\b(?:vs\.?|versus|and|or|,)\b', query, flags=re.IGNORECASE)
     parts = [p.strip() for p in parts if len(p.strip()) >= 3]
 
@@ -100,7 +116,7 @@ def _split_compare_targets(query, products):
                     break
 
     if len(chosen) < 2:
-        for prod, score in _match_products_tfidf(query, products, top_k=3):
+        for prod, _ in _match_products_tfidf(query, products, top_k=3):
             if prod.prod_id not in seen_ids:
                 chosen.append(prod)
                 seen_ids.add(prod.prod_id)
@@ -118,9 +134,79 @@ def _get_product_sentiment_note(product):
     total = stats['total'] or 0
     if total == 0:
         return None
-    pos = ProductReview.objects.filter(product=product, sentiment_label=ProductReview.SENTIMENT_POSITIVE).count()
+    pos = ProductReview.objects.filter(
+        product=product,
+        sentiment_label=ProductReview.SENTIMENT_POSITIVE,
+    ).count()
     pct = round((pos / total) * 100)
     return f'{pct}% positive across {total} verified customer reviews'
+
+
+def _optional_llm_rephrase(user_query, deterministic_reply, products):
+    """
+    Optional grounded LLM response generator.
+    Only activates if GEMINI_API_KEY is explicitly configured in environment;
+    passes strictly verified DB records so prices/stock/specs are never invented.
+    Returns (text, mode).
+    """
+    gemini_key = os.getenv('GEMINI_API_KEY', '').strip()
+    if not gemini_key or not products:
+        return deterministic_reply, 'DATABASE_NLP'
+
+    catalog_facts = [
+        {
+            'name': p.name,
+            'sku': p.sku,
+            'category': p.category.name,
+            'price': float(p.price),
+            'stock': p.stock,
+            'rating': float(p.rating),
+            'description': p.description,
+        }
+        for p in products
+    ]
+    prompt = (
+        "You are Veloce AI Shopping Assistant. Answer the customer's question concisely (2-3 sentences) "
+        "using ONLY the verified JSON catalog facts below. Never invent products, prices, or stock counts.\n"
+        f"Customer query: {user_query}\n"
+        f"Verified catalog facts: {json.dumps(catalog_facts)}"
+    )
+    try:
+        url = (
+            'https://generativelanguage.googleapis.com/v1beta/models/'
+            f'gemini-2.0-flash:generateContent?key={gemini_key}'
+        )
+        req = urllib.request.Request(
+            url,
+            data=json.dumps({'contents': [{'parts': [{'text': prompt}]}]}).encode('utf-8'),
+            headers={'Content-Type': 'application/json'},
+            method='POST',
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            payload = json.loads(resp.read().decode('utf-8'))
+            text = payload['candidates'][0]['content']['parts'][0]['text'].strip()
+            if text:
+                return text, 'LLM_GROUNDED'
+    except Exception:
+        pass
+    return deterministic_reply, 'DATABASE_NLP'
+
+
+def _resolve_session(session_key, customer):
+    """Resolve or create an AssistantSession safely scoped to customer when authenticated."""
+    key = (session_key or '').strip() or f'sess-{uuid.uuid4().hex[:12]}'
+    session = AssistantSession.objects.filter(session_key=key).first()
+    if session:
+        if customer and session.customer_id and session.customer_id != customer.cust_id:
+            # Never share another customer's session history
+            key = f'sess-{uuid.uuid4().hex[:12]}'
+            session = AssistantSession.objects.create(session_key=key, customer=customer)
+        elif customer and not session.customer_id:
+            session.customer = customer
+            session.save(update_fields=['customer'])
+        return session
+
+    return AssistantSession.objects.create(session_key=key, customer=customer)
 
 
 def process_shopping_query(*, query, customer=None, session_key=None):
@@ -132,20 +218,11 @@ def process_shopping_query(*, query, customer=None, session_key=None):
     if not clean_query:
         raise ValueError('Please enter a message for the AI Shopping Assistant.')
 
-    key = session_key or f'sess-{uuid.uuid4().hex[:12]}'
-    session, _ = AssistantSession.objects.get_or_create(
-        session_key=key,
-        defaults={'customer': customer},
-    )
-    if customer and not session.customer_id:
-        session.customer = customer
-        session.save(update_fields=['customer'])
-
+    session = _resolve_session(session_key, customer)
     all_products = list(Product.objects.select_related('category').filter(is_active=True))
     categories = list(Category.objects.all())
     query_lower = clean_query.lower()
 
-    # Save incoming user message
     AssistantMessage.objects.create(
         session=session,
         sender=AssistantMessage.SENDER_USER,
@@ -158,6 +235,8 @@ def process_shopping_query(*, query, customer=None, session_key=None):
         .first()
     )
     previous_prod_ids = last_assistant_msg.referenced_products if last_assistant_msg else []
+    previous_meta = last_assistant_msg.metadata if last_assistant_msg else {}
+    previous_products = [p for p in all_products if p.prod_id in previous_prod_ids]
 
     # 1. Greeting / Help intent
     if re.fullmatch(r'(hi|hello|hey|help|start|what can you do\??)', query_lower.strip('!. ')):
@@ -173,21 +252,80 @@ def process_shopping_query(*, query, customer=None, session_key=None):
             content=reply,
             intent='GREETING',
             referenced_products=[p.prod_id for p in top_products],
+            metadata={'response_mode': 'DATABASE_NLP'},
         )
         return {
             'session_key': session.session_key,
             'message_id': msg.message_id,
             'intent': 'GREETING',
+            'response_mode': 'DATABASE_NLP',
             'reply': reply,
             'products': ProductSerializer(top_products, many=True).data,
             'comparison': None,
         }
 
-    # 2. Product Comparison intent
+    # 2. Follow-up contextual queries referencing previous products
+    is_followup_ref = any(
+        ref in query_lower
+        for ref in ['these', 'them', 'those', 'previous', 'first one', 'second one', 'cheaper one', 'any of those']
+    )
+    if is_followup_ref and previous_products:
+        if any(w in query_lower for w in ['stock', 'available', 'availability']):
+            lines = [
+                f"**{p.name}**: {'In stock (' + str(p.stock) + ' units)' if p.stock > 0 else 'Out of stock'} at ${p.price:.2f}"
+                for p in previous_products
+            ]
+            reply = "Here is the live stock status for the products we just discussed: " + "; ".join(lines) + "."
+            msg = AssistantMessage.objects.create(
+                session=session,
+                sender=AssistantMessage.SENDER_ASSISTANT,
+                content=reply,
+                intent='FOLLOWUP_STOCK',
+                referenced_products=[p.prod_id for p in previous_products],
+                metadata={'response_mode': 'DATABASE_NLP'},
+            )
+            return {
+                'session_key': session.session_key,
+                'message_id': msg.message_id,
+                'intent': 'FOLLOWUP_STOCK',
+                'response_mode': 'DATABASE_NLP',
+                'reply': reply,
+                'products': ProductSerializer(previous_products, many=True).data,
+                'comparison': None,
+            }
+
+        if 'first one' in query_lower or 'second one' in query_lower:
+            idx = 1 if ('second one' in query_lower and len(previous_products) > 1) else 0
+            target = previous_products[idx]
+            sentiment_note = _get_product_sentiment_note(target)
+            sentiment_clause = f" Shopper sentiment: {sentiment_note}." if sentiment_note else ""
+            reply = (
+                f"**{target.name}** (SKU: `{target.sku}`) is **${target.price:.2f}**, rated **{target.rating}/5.0**, "
+                f"with **{target.stock} units** currently in stock. {target.description}{sentiment_clause}"
+            )
+            msg = AssistantMessage.objects.create(
+                session=session,
+                sender=AssistantMessage.SENDER_ASSISTANT,
+                content=reply,
+                intent='PRODUCT_QA',
+                referenced_products=[target.prod_id],
+                metadata={'response_mode': 'DATABASE_NLP'},
+            )
+            return {
+                'session_key': session.session_key,
+                'message_id': msg.message_id,
+                'intent': 'PRODUCT_QA',
+                'response_mode': 'DATABASE_NLP',
+                'reply': reply,
+                'products': ProductSerializer([target], many=True).data,
+                'comparison': None,
+            }
+
+    # 3. Product Comparison intent
     is_compare = any(kw in query_lower for kw in ['compare', ' vs ', ' vs.', 'versus', 'difference between', 'better between'])
     if is_compare:
-        if any(ref in query_lower for ref in ['these', 'them', 'those', 'previous']) and len(previous_prod_ids) >= 2:
-            targets = [p for p in all_products if p.prod_id in previous_prod_ids][:3]
+        if is_followup_ref and len(previous_products) >= 2:
+            targets = previous_products[:3]
         else:
             targets = _split_compare_targets(clean_query, all_products)
 
@@ -213,30 +351,32 @@ def process_shopping_query(*, query, customer=None, session_key=None):
                 f"**{best_value.name}** is the most budget-friendly at ${best_value.price:.2f}, "
                 f"while **{highest_rated.name}** leads in customer rating ({highest_rated.rating}/5.0)."
             )
+            reply, resp_mode = _optional_llm_rephrase(clean_query, reply, targets)
             msg = AssistantMessage.objects.create(
                 session=session,
                 sender=AssistantMessage.SENDER_ASSISTANT,
                 content=reply,
                 intent='COMPARE',
                 referenced_products=[p.prod_id for p in targets],
-                metadata={'comparison': comparison_rows},
+                metadata={'comparison': comparison_rows, 'response_mode': resp_mode},
             )
             return {
                 'session_key': session.session_key,
                 'message_id': msg.message_id,
                 'intent': 'COMPARE',
+                'response_mode': resp_mode,
                 'reply': reply,
                 'products': ProductSerializer(targets, many=True).data,
                 'comparison': comparison_rows,
             }
 
-    # 3. Direct Product Q&A (stock, price, SKU, specs)
+    # 4. Direct Product Q&A (stock, price, SKU, specs, reviews)
     is_qa = any(
         kw in query_lower
-        for kw in ['in stock', 'stock', 'available', 'availability', 'how much', 'price of', 'cost of', 'sku', 'tell me about', 'details']
+        for kw in ['in stock', 'stock', 'available', 'availability', 'how much', 'price of', 'cost of', 'sku', 'tell me about', 'details', 'reviews for']
     )
     ranked_all = _match_products_tfidf(clean_query, all_products, top_k=4)
-    if is_qa and ranked_all and ranked_all[0][1] >= 0.18:
+    if is_qa and ranked_all and ranked_all[0][1] >= 0.16:
         target = ranked_all[0][0]
         stock_text = (
             f"currently **in stock ({target.stock} units available)**"
@@ -250,25 +390,63 @@ def process_shopping_query(*, query, customer=None, session_key=None):
             f"**${target.price:.2f}**, rated **{target.rating}/5.0**, and is {stock_text}. "
             f"{target.description}{sentiment_clause}"
         )
+        reply, resp_mode = _optional_llm_rephrase(clean_query, reply, [target])
         msg = AssistantMessage.objects.create(
             session=session,
             sender=AssistantMessage.SENDER_ASSISTANT,
             content=reply,
             intent='PRODUCT_QA',
             referenced_products=[target.prod_id],
+            metadata={'response_mode': resp_mode},
         )
         return {
             'session_key': session.session_key,
             'message_id': msg.message_id,
             'intent': 'PRODUCT_QA',
+            'response_mode': resp_mode,
             'reply': reply,
             'products': ProductSerializer([target], many=True).data,
             'comparison': None,
         }
 
-    # 4. Budget + Preference Product Recommendation
+    # 5. Irrelevant / non-shopping query detection before recommending products
+    query_tokens = set(re.findall(r'[a-z0-9]+', query_lower))
     min_price, max_price = _extract_budget(query_lower)
     cat_ids = _detect_category_filter(query_lower, categories)
+    has_shopping_signal = bool(query_tokens & SHOPPING_INTENT_KEYWORDS) or min_price is not None or max_price is not None or bool(cat_ids)
+    top_tfidf_score = ranked_all[0][1] if ranked_all else 0.0
+
+    if not has_shopping_signal and top_tfidf_score < 0.08:
+        reply = (
+            "I'm specialized in helping you shop **Veloce's live product catalog**—including finding gear "
+            "by budget, checking stock availability, and comparing products side by side. "
+            "Try asking something like *\"wireless headphones under $350\"* or *\"compare Aether Studio vs Pulse Pro\"*."
+        )
+        msg = AssistantMessage.objects.create(
+            session=session,
+            sender=AssistantMessage.SENDER_ASSISTANT,
+            content=reply,
+            intent='OUT_OF_SCOPE',
+            referenced_products=[],
+            metadata={'response_mode': 'DATABASE_NLP'},
+        )
+        return {
+            'session_key': session.session_key,
+            'message_id': msg.message_id,
+            'intent': 'OUT_OF_SCOPE',
+            'response_mode': 'DATABASE_NLP',
+            'reply': reply,
+            'products': [],
+            'comparison': None,
+        }
+
+    # 6. Budget + Category + Follow-up Refinement Product Recommendation
+    # Inherit category context on follow-up budget refinements like "cheaper instead" or "under $150"
+    if not cat_ids and any(w in query_lower for w in ['instead', 'cheaper', 'lower', 'higher']) and previous_meta.get('category_ids'):
+        cat_ids = previous_meta.get('category_ids', [])
+    if max_price is None and 'cheaper' in query_lower and previous_products:
+        prev_min_price = min(float(p.price) for p in previous_products)
+        max_price = max(10.0, prev_min_price - 1.0)
 
     candidates = [p for p in all_products if p.stock > 0]
     if min_price is not None:
@@ -281,7 +459,6 @@ def process_shopping_query(*, query, customer=None, session_key=None):
             candidates = cat_filtered
 
     if not candidates:
-        # Relax price/category gracefully while keeping honesty about exact match
         fallback_ranked = _match_products_tfidf(clean_query, [p for p in all_products if p.stock > 0], top_k=3)
         fallback_prods = [p for p, _ in fallback_ranked]
         budget_desc = f" under ${max_price:.0f}" if max_price is not None else ""
@@ -295,21 +472,22 @@ def process_shopping_query(*, query, customer=None, session_key=None):
             content=reply,
             intent='RECOMMEND_FALLBACK',
             referenced_products=[p.prod_id for p in fallback_prods],
+            metadata={'response_mode': 'DATABASE_NLP', 'category_ids': cat_ids},
         )
         return {
             'session_key': session.session_key,
             'message_id': msg.message_id,
             'intent': 'RECOMMEND_FALLBACK',
+            'response_mode': 'DATABASE_NLP',
             'reply': reply,
             'products': ProductSerializer(fallback_prods, many=True).data,
             'comparison': None,
         }
 
-    wants_cheapest = any(w in query_lower for w in ['cheap', 'cheapest', 'affordable', 'lowest price', 'budget'])
+    wants_cheapest = any(w in query_lower for w in ['cheap', 'cheaper', 'cheapest', 'affordable', 'lowest price', 'budget'])
     wants_best = any(w in query_lower for w in ['best', 'top', 'premium', 'highest rated'])
 
     ranked_candidates = _match_products_tfidf(clean_query, candidates, top_k=min(8, len(candidates)))
-    # Filter to meaningful semantic matches when query has descriptive keywords, else sort by preference
     meaningful = [p for p, score in ranked_candidates if score > 0.04]
     selected = meaningful[:4] if meaningful else [p for p, _ in ranked_candidates[:4]]
 
@@ -331,6 +509,7 @@ def process_shopping_query(*, query, customer=None, session_key=None):
         f"matching your preferences. Top pick: **{selected[0].name}** at **${selected[0].price:.2f}** "
         f"({selected[0].stock} units in stock, rated {selected[0].rating}/5.0)."
     )
+    reply, resp_mode = _optional_llm_rephrase(clean_query, reply, selected)
 
     msg = AssistantMessage.objects.create(
         session=session,
@@ -338,11 +517,13 @@ def process_shopping_query(*, query, customer=None, session_key=None):
         content=reply,
         intent='RECOMMEND',
         referenced_products=[p.prod_id for p in selected],
+        metadata={'response_mode': resp_mode, 'category_ids': cat_ids},
     )
     return {
         'session_key': session.session_key,
         'message_id': msg.message_id,
         'intent': 'RECOMMEND',
+        'response_mode': resp_mode,
         'reply': reply,
         'products': ProductSerializer(selected, many=True).data,
         'comparison': None,

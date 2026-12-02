@@ -158,6 +158,13 @@ export const aiAPI = {
     api.post('/ai/assistant/chat/', { query, session_key: sessionKey || '' }),
   getAssistantHistory: (sessionKey) =>
     api.get('/ai/assistant/history/', { params: { session_key: sessionKey } }),
+  getCustomerInsights: ({ cartIds = [], budget = null } = {}) =>
+    api.post('/ai/insights/', {
+      cart_ids: cartIds,
+      ...(budget !== null && budget !== '' ? { budget } : {}),
+    }),
+  checkCompatibility: (purchasedId, targetId) =>
+    api.get('/ai/compatibility/', { params: { purchased_id: purchasedId, target_id: targetId } }),
   getDemandForecasting: (refresh = false) =>
     api.get('/ai/forecasting/', { params: { refresh } }),
   getReviews: (params) => api.get('/ai/reviews/', { params }),

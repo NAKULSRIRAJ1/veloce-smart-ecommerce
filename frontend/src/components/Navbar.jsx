@@ -96,12 +96,12 @@ export default function Navbar() {
         <div className="nav-actions">
           <Link to="/cart" className="cart-btn" aria-label="Shopping cart">
             <ShoppingBag size={17} />
-            <span>Cart</span>
+            <span className="cart-label-text">Cart</span>
             <span className="cart-count">{itemCount}</span>
           </Link>
 
           {isAuthenticated ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div className="nav-auth-desktop" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               {isManagement ? (
                 <Link to={isAdmin ? '/admin/dashboard' : '/manager/dashboard'} className="btn btn-primary btn-sm">
                   <LayoutDashboard size={15} />
@@ -123,7 +123,7 @@ export default function Navbar() {
               </button>
             </div>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div className="nav-auth-desktop" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Link to="/login" className="btn btn-ghost btn-sm">
                 Sign In
               </Link>
@@ -176,6 +176,16 @@ export default function Navbar() {
                 Sign Out
               </button>
             </>
+          )}
+          {!isAuthenticated && (
+            <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+              <Link to="/login" className="btn btn-outline btn-sm" style={{ flex: 1 }} onClick={() => setMobileOpen(false)}>
+                Sign In
+              </Link>
+              <Link to="/register" className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={() => setMobileOpen(false)}>
+                Register
+              </Link>
+            </div>
           )}
         </div>
       )}

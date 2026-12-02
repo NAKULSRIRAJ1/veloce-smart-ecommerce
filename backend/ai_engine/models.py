@@ -55,11 +55,11 @@ class AssistantMessage(models.Model):
 
 class DemandForecast(models.Model):
     RISK_HEALTHY = 'HEALTHY'
-    RISK_WARNING = 'WARNING'
+    RISK_LOW = 'LOW'
     RISK_CRITICAL = 'CRITICAL'
     RISK_CHOICES = [
         (RISK_HEALTHY, 'Healthy'),
-        (RISK_WARNING, 'Low Stock Risk'),
+        (RISK_LOW, 'Low Stock Risk'),
         (RISK_CRITICAL, 'Critical Shortage'),
     ]
 
@@ -89,6 +89,8 @@ class DemandForecast(models.Model):
     shortage_risk = models.CharField(max_length=20, choices=RISK_CHOICES, default=RISK_HEALTHY, db_index=True)
     trend_direction = models.CharField(max_length=20, choices=TREND_CHOICES, default=TREND_STABLE)
     confidence_score = models.FloatField(default=0.0)
+    insufficient_data = models.BooleanField(default=False)
+    explanation = models.TextField(blank=True, default='')
     model_name = models.CharField(max_length=80, default='Ridge-Velocity-TimeSeries-v1')
     generated_at = models.DateTimeField(auto_now_add=True, db_index=True)
 

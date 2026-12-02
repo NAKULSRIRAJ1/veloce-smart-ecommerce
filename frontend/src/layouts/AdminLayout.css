@@ -190,5 +190,8 @@
 
 @media (max-width: 560px) {
   .kpi-grid { grid-template-columns: 1fr; }
-  .admin-content { padding: 18px; }
+  .admin-content { padding: 14px; }
+  .admin-topbar { padding: 0 14px; gap: 8px; }
+  .admin-topbar-search { width: 135px; }
+  .admin-user-meta { display: none; }
 }

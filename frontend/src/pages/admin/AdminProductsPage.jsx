@@ -255,7 +255,7 @@ export default function AdminProductsPage() {
               </button>
             </div>
             <form onSubmit={handleSubmit}>
-              <div className="modal-body" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+              <div className="modal-body form-grid-2">
                 <div className="form-group">
                   <label className="form-label">Product Name</label>
                   <input className="form-control" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -284,11 +284,11 @@ export default function AdminProductsPage() {
                   <label className="form-label">Image URL</label>
                   <input type="url" className="form-control" value={form.image_url} onChange={(e) => setForm({ ...form, image_url: e.target.value })} placeholder="https://..." />
                 </div>
-                <div className="form-group" style={{ gridColumn: '1 / -1' }}>
+                <div className="form-group form-span-full">
                   <label className="form-label">Description</label>
                   <textarea className="form-control" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
                 </div>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600 }}>
+                <label className="form-span-full" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600 }}>
                   <input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
                   Product is active in storefront
                 </label>

@@ -22,25 +22,25 @@ export default function ProductListPage() {
   const [page, setPage] = useState(Number(searchParams.get('page') || 1));
 
   useEffect(() => {
-    setSearch(searchParams.get('search') || '');
-    setCategory(searchParams.get('category') || '');
-    setSort(searchParams.get('sort') || 'newest');
-    setPage(Number(searchParams.get('page') || 1));
-  }, [searchParams]);
-
-  useEffect(() => {
     catalogAPI.getCategories().then((res) => setCategories(res.data)).catch(() => {});
   }, []);
 
-  const fetchProducts = async () => {
+  const fetchProducts = async (overrideParams = null) => {
     setLoading(true);
     setError('');
     try {
-      const params = { page, page_size: 12, sort };
-      if (search.trim()) params.search = search.trim();
-      if (category) params.category = category;
-      if (minPrice) params.min_price = minPrice;
-      if (maxPrice) params.max_price = maxPrice;
+      const qSearch = overrideParams?.search ?? searchParams.get('search') ?? '';
+      const qCat = overrideParams?.category ?? searchParams.get('category') ?? '';
+      const qMin = overrideParams?.min_price ?? searchParams.get('min_price') ?? '';
+      const qMax = overrideParams?.max_price ?? searchParams.get('max_price') ?? '';
+      const qSort = overrideParams?.sort ?? searchParams.get('sort') ?? 'newest';
+      const qPage = overrideParams?.page ?? Number(searchParams.get('page') || 1);
+
+      const params = { page: qPage, page_size: 12, sort: qSort };
+      if (qSearch.trim()) params.search = qSearch.trim();
+      if (qCat) params.category = qCat;
+      if (qMin) params.min_price = qMin;
+      if (qMax) params.max_price = qMax;
 
       const res = await catalogAPI.getProducts(params);
       setProducts(res.data.results || []);
@@ -57,20 +57,37 @@ export default function ProductListPage() {
   };
 
   useEffect(() => {
+    setSearch(searchParams.get('search') || '');
+    setCategory(searchParams.get('category') || '');
+    setMinPrice(searchParams.get('min_price') || '');
+    setMaxPrice(searchParams.get('max_price') || '');
+    setSort(searchParams.get('sort') || 'newest');
+    setPage(Number(searchParams.get('page') || 1));
     fetchProducts();
-  }, [category, sort, page]);
+  }, [searchParams]);
+
+  const updateUrlParams = (updates) => {
+    const next = new URLSearchParams(searchParams);
+    Object.entries(updates).forEach(([k, v]) => {
+      if (v === '' || v === null || v === undefined || (k === 'sort' && v === 'newest') || (k === 'page' && Number(v) === 1)) {
+        next.delete(k);
+      } else {
+        next.set(k, String(v));
+      }
+    });
+    setSearchParams(next);
+  };
 
   const applyFilters = (e) => {
     e?.preventDefault();
-    const next = {};
-    if (search.trim()) next.search = search.trim();
-    if (category) next.category = category;
-    if (minPrice) next.min_price = minPrice;
-    if (maxPrice) next.max_price = maxPrice;
-    if (sort !== 'newest') next.sort = sort;
-    setPage(1);
-    setSearchParams(next);
-    fetchProducts();
+    updateUrlParams({
+      search: search.trim(),
+      category,
+      min_price: minPrice,
+      max_price: maxPrice,
+      sort,
+      page: 1,
+    });
   };
 
   const resetFilters = () => {
@@ -100,8 +117,9 @@ export default function ProductListPage() {
             style={{ width: 200 }}
             value={sort}
             onChange={(e) => {
-              setSort(e.target.value);
-              setPage(1);
+              const val = e.target.value;
+              setSort(val);
+              updateUrlParams({ sort: val, page: 1 });
             }}
             aria-label="Sort products"
           >
@@ -145,8 +163,9 @@ export default function ProductListPage() {
             className="form-control"
             value={category}
             onChange={(e) => {
-              setCategory(e.target.value);
-              setPage(1);
+              const val = e.target.value;
+              setCategory(val);
+              updateUrlParams({ category: val, page: 1 });
             }}
           >
             <option value="">All Categories</option>
@@ -221,7 +240,7 @@ export default function ProductListPage() {
                 type="button"
                 className="btn btn-outline btn-sm"
                 disabled={pagination.current_page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                onClick={() => updateUrlParams({ page: Math.max(1, pagination.current_page - 1) })}
               >
                 <ChevronLeft size={16} />
                 Previous
@@ -233,7 +252,7 @@ export default function ProductListPage() {
                 type="button"
                 className="btn btn-outline btn-sm"
                 disabled={pagination.current_page >= pagination.total_pages}
-                onClick={() => setPage((p) => p + 1)}
+                onClick={() => updateUrlParams({ page: pagination.current_page + 1 })}
               >
                 Next
                 <ChevronRight size={16} />

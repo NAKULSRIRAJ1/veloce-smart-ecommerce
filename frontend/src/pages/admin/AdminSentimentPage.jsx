@@ -87,7 +87,7 @@ export default function AdminSentimentPage() {
     );
   }
 
-  const { summary, distribution, monthly_trends, complaint_topics, negative_keywords, positive_highlights, product_sentiment, recent_reviews } = data;
+  const { summary, model_info, distribution, monthly_trends, complaint_topics, negative_keywords, positive_highlights, product_sentiment, recent_reviews } = data;
 
   if (summary.total_reviews === 0) {
     return (
@@ -107,8 +107,13 @@ export default function AdminSentimentPage() {
       <div style={{ marginBottom: 22 }}>
         <h1 style={{ fontSize: 26, fontWeight: 800 }}>AI Customer Review Sentiment Analysis</h1>
         <p style={{ color: 'var(--color-muted)', fontSize: 14 }}>
-          NLP TF-IDF + Logistic Regression sentiment classification, satisfaction trends, and automated complaint clustering
+          {model_info?.architecture || 'NLP TF-IDF + Logistic Regression sentiment classification, satisfaction trends, and complaint clustering'}
         </p>
+        {model_info?.limitations && (
+          <div style={{ fontSize: 12.5, color: 'var(--color-text-secondary)', marginTop: 6, background: 'var(--color-surface)', border: '1px solid var(--color-border)', padding: '8px 12px', borderRadius: 8 }}>
+            <strong>Model Note:</strong> {model_info.limitations}
+          </div>
+        )}
       </div>
 
       {/* KPI Summary */}

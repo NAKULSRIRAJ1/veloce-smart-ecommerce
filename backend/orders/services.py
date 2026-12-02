@@ -1,5 +1,6 @@
 import uuid
 from decimal import Decimal
+from django.core.cache import cache
 from django.db import transaction
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
@@ -162,6 +163,7 @@ def create_order(*, customer, items_data, shipping_data, payment_method=Payment.
         transaction_ref=f'PEND-{uuid.uuid4().hex[:10].upper()}',
     )
 
+    cache.delete('rec_trend_scores_v1')
     return order
 
 
@@ -182,6 +184,7 @@ def cancel_order(order, actor_user):
     _restore_order_stock(locked_order)
     locked_order.status = Order.STATUS_CANCELLED
     locked_order.save(update_fields=['status'])
+    cache.delete('rec_trend_scores_v1')
     return locked_order
 
 

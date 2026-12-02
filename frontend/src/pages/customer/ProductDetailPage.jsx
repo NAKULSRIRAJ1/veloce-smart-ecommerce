@@ -11,7 +11,7 @@ import { FALLBACK_PRODUCT_IMAGE, formatCurrency, formatDate } from '../../utils/
 
 export default function ProductDetailPage() {
   const { id } = useParams();
-  const { isAuthenticated, isAdmin } = useAuth();
+  const { isAuthenticated, isManagement } = useAuth();
   const { addItem } = useCart();
   const { showToast } = useToast();
 
@@ -35,7 +35,7 @@ export default function ProductDetailPage() {
       setQuantity(1);
 
       // Track product view interaction when authenticated customer visits
-      if (isAuthenticated && !isAdmin) {
+      if (isAuthenticated && !isManagement) {
         recommendationsAPI.trackInteraction(prodData.prod_id, 'VIEW').catch(() => {});
       }
 
@@ -111,15 +111,8 @@ export default function ProductDetailPage() {
         Back to Catalog
       </Link>
 
-      <div
-        className="card"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-          overflow: 'hidden',
-        }}
-      >
-        <div style={{ background: '#F3F4F8', minHeight: 380, maxHeight: 500 }}>
+      <div className="card product-detail-card">
+        <div className="product-detail-media">
           <img
             src={product.image_url || FALLBACK_PRODUCT_IMAGE}
             alt={product.name}
@@ -131,7 +124,7 @@ export default function ProductDetailPage() {
           />
         </div>
 
-        <div style={{ padding: '32px 36px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="product-detail-body">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
             <span className="badge badge-primary">{product.category_name}</span>
             <span style={{ fontSize: 13, color: 'var(--color-muted)', fontWeight: 600 }}>SKU: {product.sku}</span>
@@ -162,7 +155,7 @@ export default function ProductDetailPage() {
             {product.description}
           </p>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 8, flexWrap: 'wrap' }}>
             <div
               style={{
                 display: 'inline-flex',
@@ -205,18 +198,7 @@ export default function ProductDetailPage() {
             </button>
           </div>
 
-          <div
-            style={{
-              marginTop: 'auto',
-              paddingTop: 18,
-              borderTop: '1px solid var(--color-border)',
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: 12,
-              fontSize: 13,
-              color: 'var(--color-text-secondary)',
-            }}
-          >
+          <div className="detail-perks-grid">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Truck size={16} color="var(--color-primary)" />
               Fast insured delivery
@@ -246,7 +228,7 @@ export default function ProductDetailPage() {
                 key={item.product.prod_id}
                 product={item.product}
                 badgeLabel="Similar"
-                reason="TF-IDF Cosine Match"
+                reason={item.reason || 'TF-IDF Cosine Match'}
                 score={item.score}
               />
             ))}
@@ -276,7 +258,10 @@ export default function ProductDetailPage() {
             </h2>
           </div>
           {reviewsData.summary.total > 0 && (
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <span className="badge badge-primary">
+                {reviewsData.summary.positive_pct ?? 0}% Positive Sentiment
+              </span>
               <span className="badge badge-success">{reviewsData.summary.positive} Positive</span>
               <span className="badge badge-warning">{reviewsData.summary.neutral} Neutral</span>
               <span className="badge badge-danger">{reviewsData.summary.negative} Negative</span>
@@ -284,7 +269,28 @@ export default function ProductDetailPage() {
           )}
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 22, alignItems: 'start' }}>
+        {reviewsData.summary.top_keywords?.length > 0 && (
+          <div
+            className="card card-pad"
+            style={{
+              marginBottom: 18,
+              padding: '12px 18px',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-muted)' }}>
+              Extracted Review Topics:
+            </span>
+            {reviewsData.summary.top_keywords.map((kw) => (
+              <span key={kw} className="badge badge-neutral">{kw}</span>
+            ))}
+          </div>
+        )}
+
+        <div className="review-split-grid">
           <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {reviewsData.results.length === 0 ? (
               <p style={{ color: 'var(--color-muted)', fontSize: 14 }}>
@@ -327,7 +333,7 @@ export default function ProductDetailPage() {
 
           <div className="card card-pad">
             <h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 12 }}>Write a Verified Review</h3>
-            {isAuthenticated && !isAdmin ? (
+            {isAuthenticated && !isManagement ? (
               <form onSubmit={handleReviewSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div className="form-group">
                   <label className="form-label">Star Rating</label>

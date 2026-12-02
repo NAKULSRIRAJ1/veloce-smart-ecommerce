@@ -1,6 +1,8 @@
 from collections import defaultdict
 from datetime import timedelta
+import sys
 import numpy as np
+from django.core.cache import cache
 from django.db.models import Count, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -17,6 +19,8 @@ INTERACTION_WEIGHTS = {
     ProductInteraction.TYPE_ADD_TO_CART: 2.5,
     ProductInteraction.TYPE_PURCHASE: 4.0,
 }
+
+RUNNING_TESTS = 'test' in sys.argv
 
 
 def _min_max_normalize(score_map):
@@ -58,8 +62,51 @@ def _build_tfidf_matrix(products):
     return prod_ids, id_to_idx, matrix
 
 
+def _get_co_purchase_counts(product_id):
+    """Compute real co-purchase & co-interaction counts for a given product."""
+    order_ids = list(
+        OrderItem.objects.filter(product_id=product_id)
+        .exclude(order__status=Order.STATUS_CANCELLED)
+        .values_list('order_id', flat=True)
+    )
+    co_counts = defaultdict(float)
+    if order_ids:
+        co_items = (
+            OrderItem.objects.filter(order_id__in=order_ids)
+            .exclude(product_id=product_id)
+            .values('product_id')
+            .annotate(cnt=Count('order_id', distinct=True))
+        )
+        for row in co_items:
+            co_counts[row['product_id']] += float(row['cnt']) * 2.0
+
+    # Also include customers who viewed/carted both products
+    cust_ids = list(
+        ProductInteraction.objects.filter(product_id=product_id)
+        .values_list('customer_id', flat=True)
+        .distinct()
+    )
+    if cust_ids:
+        co_views = (
+            ProductInteraction.objects.filter(customer_id__in=cust_ids)
+            .exclude(product_id=product_id)
+            .values('product_id')
+            .annotate(cnt=Count('customer_id', distinct=True))
+        )
+        for row in co_views:
+            co_counts[row['product_id']] += float(row['cnt']) * 0.5
+
+    return _min_max_normalize(dict(co_counts))
+
+
 def get_similar_products_content(product_id, limit=6):
-    """Content-based similarity for a specific product using TF-IDF + Cosine Similarity."""
+    """
+    Hybrid item-to-item similarity combining:
+    - 70% TF-IDF attribute/category/description cosine similarity
+    - 15% Price proximity
+    - 15% Historical co-purchase & co-view affinity
+    Strictly excludes inactive and out-of-stock products.
+    """
     all_products = list(Product.objects.select_related('category').filter(is_active=True).order_by('prod_id'))
     if not all_products:
         return []
@@ -69,28 +116,50 @@ def get_similar_products_content(product_id, limit=6):
         return []
 
     target_idx = id_to_idx[product_id]
-    sims = cosine_similarity(matrix[target_idx], matrix).flatten()
-
     product_map = {p.prod_id: p for p in all_products}
+    target_product = product_map[product_id]
+    target_price = max(float(target_product.price), 1.0)
+
+    sims = cosine_similarity(matrix[target_idx], matrix).flatten()
+    co_norm = _get_co_purchase_counts(product_id)
+
     scored = []
-    for idx, sim in enumerate(sims):
+    for idx, text_sim in enumerate(sims):
         pid = prod_ids[idx]
         if pid == product_id:
             continue
         product = product_map[pid]
         if product.stock <= 0:
             continue
-        scored.append((product, float(sim)))
 
-    scored.sort(key=lambda item: item[1], reverse=True)
+        price_diff_ratio = abs(float(product.price) - target_price) / max(target_price, float(product.price), 1.0)
+        price_sim = max(0.0, 1.0 - price_diff_ratio)
+        co_sim = co_norm.get(pid, 0.0)
+
+        blended = 0.70 * float(text_sim) + 0.15 * price_sim + 0.15 * co_sim
+
+        reasons = []
+        if product.category_id == target_product.category_id:
+            reasons.append(f'Same {target_product.category.name} category')
+        if float(text_sim) >= 0.15:
+            reasons.append('similar attributes')
+        if co_sim >= 0.25:
+            reasons.append('frequently viewed/bought together')
+        if price_sim >= 0.70:
+            reasons.append('comparable price')
+        reason_text = ' · '.join(reasons) if reasons else 'Related catalog match'
+
+        scored.append((product, blended, reason_text))
+
+    scored.sort(key=lambda item: (item[1], float(item[0].rating)), reverse=True)
     return [
         {
             'product': product,
             'score': round(score, 4),
             'algorithm': RecommendationLog.ALGO_CONTENT,
-            'reason': f'Similar attributes & category to selected item',
+            'reason': reason_text,
         }
-        for product, score in scored[:limit]
+        for product, score, reason_text in scored[:limit]
     ]
 
 
@@ -127,7 +196,6 @@ def get_content_based_scores(customer, products):
     if matrix is None:
         return {}
 
-    # Build weighted customer preference vector in TF-IDF space
     user_vec = np.zeros((1, matrix.shape[1]), dtype=np.float64)
     total_w = 0.0
     for pid, w in profile_weights.items():
@@ -161,7 +229,6 @@ def get_collaborative_scores(customer, products):
 
     user_prod_scores = defaultdict(lambda: defaultdict(float))
 
-    # Populate matrix from real non-cancelled purchases
     order_items = (
         OrderItem.objects.exclude(order__status=Order.STATUS_CANCELLED)
         .values_list('order__customer_id', 'product_id', 'quantity')
@@ -169,7 +236,6 @@ def get_collaborative_scores(customer, products):
     for cid, pid, qty in order_items:
         user_prod_scores[cid][pid] += INTERACTION_WEIGHTS[ProductInteraction.TYPE_PURCHASE] * min(qty, 3)
 
-    # Enrich with interaction logs (views, cart additions)
     interactions = ProductInteraction.objects.values_list('customer_id', 'product_id', 'interaction_type')
     for cid, pid, itype in interactions:
         user_prod_scores[cid][pid] += INTERACTION_WEIGHTS.get(itype, 1.0)
@@ -203,7 +269,6 @@ def get_collaborative_scores(customer, products):
     }
     in_stock_ids = {p.prod_id for p in products if p.stock > 0}
 
-    # Aggregate weighted neighbor preferences
     neighbor_indices = np.argsort(sims)[::-1]
     raw_scores = defaultdict(float)
     sim_sums = defaultdict(float)
@@ -236,10 +301,17 @@ def get_trend_scores(products):
     if not products:
         return {}
 
-    recent_cutoff = timezone.now() - timedelta(days=30)
     in_stock_products = [p for p in products if p.stock > 0]
     if not in_stock_products:
         return {}
+
+    cache_key = 'rec_trend_scores_v1'
+    if not RUNNING_TESTS:
+        cached = cache.get(cache_key)
+        if isinstance(cached, dict) and all(p.prod_id in cached for p in in_stock_products):
+            return {p.prod_id: cached[p.prod_id] for p in in_stock_products}
+
+    recent_cutoff = timezone.now() - timedelta(days=30)
 
     sales_rows = (
         OrderItem.objects.exclude(order__status=Order.STATUS_CANCELLED)
@@ -292,9 +364,15 @@ def get_trend_scores(products):
             + 0.20 * n_freq.get(pid, 0.0)
             + 0.15 * n_pop.get(pid, 0.0)
         )
+        # Mild rating tie-breaker only when all transactional signals are zero
+        if score == 0:
+            score = round(float(p.rating) / 50.0, 6)
         combined[pid] = round(score, 6)
 
-    return _min_max_normalize(combined)
+    normalized = _min_max_normalize(combined)
+    if not RUNNING_TESTS:
+        cache.set(cache_key, normalized, timeout=60)
+    return normalized
 
 
 def get_trending_recommendations(limit=8, customer=None, log_results=False):
@@ -336,7 +414,7 @@ def get_hybrid_recommendations(customer=None, limit=8, log_results=True):
     - Content-Based Filtering (40%)
     - Collaborative Filtering (35%)
     - Trend Analysis (25%)
-    Adapts weights gracefully for new/cold-start customers.
+    Adapts weights gracefully for new/cold-start customers and deduplicates log writes.
     """
     products = list(Product.objects.select_related('category').filter(is_active=True, stock__gt=0))
     if not products:
@@ -350,7 +428,6 @@ def get_hybrid_recommendations(customer=None, limit=8, log_results=True):
     has_collab = any(v > 0 for v in collab_scores.values())
 
     if not has_content and not has_collab:
-        # Cold-start customer: fall back cleanly to Trend-Based ranking
         w_content, w_collab, w_trend = 0.0, 0.0, 1.0
         mode = 'COLD_START_TREND'
         active_algo = RecommendationLog.ALGO_TREND
@@ -383,7 +460,11 @@ def get_hybrid_recommendations(customer=None, limit=8, log_results=True):
         reason_text = (
             'Recommended because it ' + ' and '.join(reasons)
             if reasons
-            else 'Top trending product in our catalog'
+            else (
+                f'Top-rated in {product.category.name}'
+                if mode == 'COLD_START_TREND' and t_val <= 0.1
+                else 'Trending popular pick in our catalog'
+            )
         )
 
         combined.append({
@@ -401,8 +482,16 @@ def get_hybrid_recommendations(customer=None, limit=8, log_results=True):
     combined.sort(key=lambda item: (item['score'], float(item['product'].rating)), reverse=True)
     top_results = combined[:limit]
 
+    # Deduplicate RecommendationLog entries within a 10-minute window per customer
     if log_results and customer and top_results:
-        RecommendationLog.objects.bulk_create([
+        cutoff = timezone.now() - timedelta(minutes=10)
+        recent_logged_pids = set(
+            RecommendationLog.objects.filter(
+                customer=customer,
+                rec_date__gte=cutoff,
+            ).values_list('product_id', flat=True)
+        )
+        to_log = [
             RecommendationLog(
                 customer=customer,
                 product=item['product'],
@@ -410,7 +499,10 @@ def get_hybrid_recommendations(customer=None, limit=8, log_results=True):
                 score=item['score'],
             )
             for item in top_results[:4]
-        ])
+            if item['product'].prod_id not in recent_logged_pids
+        ]
+        if to_log:
+            RecommendationLog.objects.bulk_create(to_log)
 
     return {
         'mode': mode,

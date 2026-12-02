@@ -13,6 +13,7 @@ body {
   font-family: var(--font-sans);
   font-size: 15px;
   line-height: 1.55;
+  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -396,7 +397,7 @@ textarea.form-control {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* Responsive Grids */
+/* Responsive Grids & Shared Layouts */
 .grid-products {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -409,17 +410,117 @@ textarea.form-control {
   gap: 16px;
 }
 
+.split-aside-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.split-aside-sticky {
+  position: sticky;
+  top: 96px;
+}
+
+.form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.form-span-full {
+  grid-column: 1 / -1;
+}
+
+.payment-method-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.product-detail-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.product-detail-media {
+  background: #F3F4F8;
+  min-height: 360px;
+  max-height: 520px;
+}
+
+.product-detail-body {
+  padding: 32px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.detail-perks-grid {
+  margin-top: auto;
+  padding-top: 18px;
+  border-top: 1px solid var(--color-border);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.review-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+
 @media (max-width: 1120px) {
   .grid-products { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .grid-categories { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
+@media (max-width: 900px) {
+  .split-aside-layout {
+    grid-template-columns: 1fr;
+  }
+  .split-aside-sticky {
+    position: static;
+  }
+  .product-detail-card,
+  .review-split-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 768px) {
   .container { padding: 0 16px; }
+  .card-pad { padding: 18px; }
   .grid-products { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   .grid-categories { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .product-detail-media { min-height: 260px; max-height: 360px; }
+  .product-detail-body { padding: 22px 18px; }
+  .modal-backdrop { padding: 12px; }
+  .modal-body, .modal-header, .modal-footer { padding: 16px; }
+}
+
+@media (max-width: 600px) {
+  .form-grid-2,
+  .payment-method-grid,
+  .detail-perks-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 480px) {
   .grid-products { grid-template-columns: 1fr; }
+  .btn { min-height: 40px; }
+  .btn-sm { min-height: 36px; }
+  .toast-stack {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    max-width: none;
+  }
 }

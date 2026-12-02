@@ -33,6 +33,11 @@ class ProductSerializer(serializers.ModelSerializer):
             'category_name',
             'image_url',
             'rating',
+            'brand',
+            'specifications',
+            'warranty_info',
+            'compatibility_tags',
+            'discount_percent',
             'is_active',
             'sold_count',
             'created_at',
@@ -55,6 +60,11 @@ class ProductSerializer(serializers.ModelSerializer):
     def validate_stock(self, value):
         if value < 0:
             raise serializers.ValidationError('Stock cannot be negative.')
+        return value
+
+    def validate_discount_percent(self, value):
+        if value < 0 or value > 90:
+            raise serializers.ValidationError('Discount percent must be between 0 and 90.')
         return value
 
     def validate_sku(self, value):

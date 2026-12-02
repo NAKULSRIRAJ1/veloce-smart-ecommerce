@@ -160,12 +160,13 @@ export default function AdminOrdersPage() {
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedOrder(null)}><X size={18} /></button>
             </div>
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, fontSize: 14 }}>
+              <div className="form-grid-2" style={{ fontSize: 14 }}>
                 <div><strong>Customer:</strong> {selectedOrder.customer_name}</div>
                 <div><strong>Status:</strong> {selectedOrder.status}</div>
                 <div><strong>Stock Deducted:</strong> {selectedOrder.stock_deducted ? 'Yes' : 'No'}</div>
                 <div><strong>Stock Restored:</strong> {selectedOrder.stock_restored ? 'Yes' : 'No'}</div>
               </div>
+              <div className="table-wrap">
               <table className="data-table">
                 <thead>
                   <tr>
@@ -186,6 +187,7 @@ export default function AdminOrdersPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         </div>

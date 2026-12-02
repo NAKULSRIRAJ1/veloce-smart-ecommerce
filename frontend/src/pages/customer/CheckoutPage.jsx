@@ -123,19 +123,11 @@ export default function CheckoutPage() {
     <div className="container page-enter" style={{ paddingTop: 36 }}>
       <h1 style={{ fontSize: 30, fontWeight: 800, marginBottom: 24 }}>Secure Checkout</h1>
 
-      <form
-        onSubmit={handlePlaceOrder}
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'minmax(0, 1.5fr) minmax(300px, 1fr)',
-          gap: 24,
-          alignItems: 'start',
-        }}
-      >
+      <form onSubmit={handlePlaceOrder} className="split-aside-layout">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           <div className="card card-pad">
             <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 16 }}>1. Customer & Delivery Details</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+            <div className="form-grid-2">
               <div className="form-group">
                 <label className="form-label">Recipient Full Name</label>
                 <input
@@ -154,7 +146,7 @@ export default function CheckoutPage() {
                   onChange={(e) => setShippingPhone(e.target.value)}
                 />
               </div>
-              <div className="form-group" style={{ gridColumn: '1 / -1' }}>
+              <div className="form-group form-span-full">
                 <label className="form-label">Street Address</label>
                 <textarea
                   className="form-control"
@@ -201,7 +193,7 @@ export default function CheckoutPage() {
               </span>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
+            <div className="payment-method-grid">
               {[
                 { id: 'CARD', label: 'Demo Card', desc: 'Instant simulated authorization', Icon: CreditCard },
                 { id: 'UPI', label: 'Demo UPI', desc: 'Instant simulated UPI transfer', Icon: Smartphone },
@@ -232,7 +224,7 @@ export default function CheckoutPage() {
           </div>
         </div>
 
-        <aside className="card card-pad">
+        <aside className="card card-pad split-aside-sticky">
           <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 16 }}>Order Summary</h2>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {items.map((item) => (

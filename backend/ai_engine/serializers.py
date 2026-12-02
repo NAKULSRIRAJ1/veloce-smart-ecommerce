@@ -48,6 +48,8 @@ class DemandForecastSerializer(serializers.ModelSerializer):
             'shortage_risk',
             'trend_direction',
             'confidence_score',
+            'insufficient_data',
+            'explanation',
             'model_name',
             'generated_at',
         ]
